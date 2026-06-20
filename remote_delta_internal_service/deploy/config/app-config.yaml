@@ -1,0 +1,327 @@
+# 维修请求处理系统 MVP 配置（可提交 Git 的安全模板）
+#
+# JWT、微信/企微/Server酱 等密钥请写在 deploy/.env（见 deploy/.env.example）。
+# 内部用户 MVP 登录密码暂仍写在本文件 security.internal_users，后续将迁到数据库。
+#
+# 最小必填项（YAML 与 .env 组合）：
+# 1. server.public_origin 或 DELTAEV_PUBLIC_ORIGIN
+# 2. security.internal_users 每行的 password（暂留 YAML）
+# 3. REPAIR_WECHAT_APP_ID / REPAIR_WECHAT_APP_SECRET（或 yaml 非空）
+# 4. REPAIR_JWT_SECRET
+# 5. notifications.provider
+# 6. provider=serverchan 时需 REPAIR_SERVERCHAN_SEND_KEY
+# 7. provider=wecom 时需 REPAIR_WECOM_CORP_ID / AGENT_ID / AGENT_SECRET
+
+app:
+  name: repair-request-mvp
+  env: dev
+  timezone: Asia/Shanghai
+  log_level: INFO
+
+server:
+  # 换节点时可在 deploy/.env 设置 DELTAEV_PUBLIC_ORIGIN，无需改本文件。
+  # 必须填写完整 origin（含 http/https）。系统不会自动补 sslip.io；
+  # 没有域名时填 http://公网IP，要使用 sslip.io 时手动填完整 https://x-x-x-x.sslip.io。
+  public_origin: "http://119.91.218.45"
+  api_base_path: "/customer_request/api"
+  ops_base_path: "/customer_request/ops"
+  admin_base_path: "/customer_request/admin"
+  engineer_base_path: "/customer_request/engineer"
+  customer_base_path: "/customer_request/customer"
+  review_page_hash: "#reviews"
+  backend_host: "0.0.0.0"
+  backend_port: 18080
+  ops_web_port: 18081
+  caddy_http_port: 80
+  caddy_https_port: 443
+
+database:
+  url: "sqlite:////tmp/repair_mvp.db"
+  echo_sql: false
+
+storage:
+  upload_dir: "/tmp/repair-mvp/uploads"
+  # 公开上传地址也放在 customer_request 命名空间内，确保主站代理/云节点路由一致。
+  public_upload_path: "/customer_request/public/uploads"
+
+security:
+  jwt_secret: ""
+  internal_users:
+    - userid: "SanFeng"
+      name: "张君宝"
+      roles:
+        - "admin"
+        - "dispatcher"
+        - "engineer"
+      password: ""
+    - userid: "eng_li"
+      name: "工程师 李四"
+      role: "engineer"
+      password: ""
+    - userid: "eng_wang"
+      name: "工程师 王五"
+      role: "engineer"
+      password: ""
+
+wechat_miniprogram:
+  app_id: ""
+  app_secret: ""
+  enable_real_login: false
+  devtools_disable_domain_check: true
+
+notifications:
+  provider: "serverchan"
+  button_text: "查看详情"
+
+wecom:
+  corp_id: ""
+  agent_id: ""
+  agent_secret: ""
+  token: ""
+  aes_key: ""
+  # 待审核：legacy 写法（userid 列表）；也可用 review_reminder_targets 结构化配置
+  review_receivers:
+    - "SanFeng"
+  # 工单兜底接收人（无 engineer_wecom_userid 时）；也可用 work_order_targets
+  default_work_order_receivers:
+    - "SanFeng"
+  # 示例（启用 wecom 后生效，与 review_receivers 二选一即可）：
+  # review_reminder_targets:
+  #   - type: user
+  #     ids: ["SanFeng"]
+  #   - type: webhook
+  #     url: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=YOUR_KEY"
+  # work_order_targets:
+  #   - type: app_chat
+  #     chatid: "YOUR_APP_CHAT_ID"
+  review_card_title: "新的维修请求待审核"
+  work_order_card_title: "新的维修工单"
+  redispatch_card_title: "工单已重新派发"
+  cancel_card_title: "工单已取消"
+
+serverchan:
+  send_key: ""
+  channel: ""
+  openid: ""
+  title_prefix: "[维修MVP]"
+
+mock_processor:
+  enabled: true
+  auto_process_delay_seconds: 0
+  plans:
+    - plan_code: "A"
+      title: "方案A：当日快速上门"
+      summary: "优先安排最近班次排查设备基础故障"
+      engineer_name: "张君宝"
+      engineer_wecom_userid: "SanFeng"
+      scheduled_at: "2026-05-04 09:00:00"
+      task_content: "现场检查设备电源、线路与基础运行状态"
+    - plan_code: "B"
+      title: "方案B：标准检修"
+      summary: "安排常规检修并准备常用备件"
+      engineer_name: "李工"
+      engineer_wecom_userid: "eng_li"
+      scheduled_at: "2026-05-04 14:00:00"
+      task_content: "检查外机、清理滤网，并视情况补充制冷剂"
+    - plan_code: "C"
+      title: "方案C：延后深度处理"
+      summary: "安排较长时间窗口进行专项检测"
+      engineer_name: "王工"
+      engineer_wecom_userid: "eng_wang"
+      scheduled_at: "2026-05-05 10:00:00"
+      task_content: "进行深度检测并输出详细维修记录"
+
+delta_processor:
+  # 真实 Delta 处理器依赖宿主机 `.local/delta-reference/` 挂载进容器后的
+  # `/data/delta-reference` Excel 快照。缺文件时异步任务会把请求打成 FAILED。
+  enabled: true
+  mode: "delta"
+  reference_data_provider: "excel"
+  reference_data_dir: "/data/delta-reference"
+  artifact_mode: "none"
+  agent_mode: "deterministic"
+  refresh_interval_seconds: 21600
+  require_vehicle_plate: true
+  auto_dispatch_completed: false
+  matching:
+    history_similarity_threshold: 0.45
+    history_similarity_floor: 0.15
+    history_similarity_step: 0.15
+    material_match_threshold: 0.6
+    max_similar_records: 25
+  proposal_policy:
+    travel_cost_per_km: 1.5
+    urgent_emergency_threshold: 8
+    urgent_sum_threshold: 15
+    default_reorder_days_text: "15-45"
+  # 三个开放环节只能通过此块配置；每个 stage 都支持：
+  # textual_rule | local_model | textual_llm | local_model_llm | llm_only
+  open_analysis:
+    history_retrieval:
+      mode: "local_model_llm"
+      top_k_raw: 20
+      top_k_context: 5
+      weak_case_delta: 0.06
+      allow_conflict_cases_in_context: false
+    issue_analysis:
+      mode: "local_model_llm"
+      prompt_profile: "concise"
+      save_intermediate_steps: true
+      max_context_cases: 5
+      summary_output_level: "concise"
+    material_matching:
+      mode: "local_model_llm"
+      candidate_top_k: 5
+      ambiguity_margin: 0.08
+      require_code_map_match: true
+      mark_similar_materials: true
+      save_candidate_trace: true
+  semantic:
+    enabled: true
+    embedding_provider: "sentence_transformers"
+    embedding_model: "/models/semantic/bge-m3"
+    reranker_provider: "textual"
+    index_backend: "memory"
+    cache_dir: "/tmp/repair-mvp/semantic-cache"
+    top_k_history: 10
+    top_k_materials: 5
+  llm:
+    provider: "fake"
+    model: "qwen3.7"
+    base_url: ""
+    api_key: ""
+    timeout_seconds: 60
+    fallback_to_textual: true
+    require_json: true
+
+jiandaoyun:
+  # 填完 JDY_API_KEY、app_id、forms、field_map 后，将
+  # delta_processor.reference_data_provider 改为 "jiandaoyun" 即可切换数据源。
+  api_key: ""
+  host: "https://api.jiandaoyun.com/api"
+  app_id: ""
+  cache_path: "/tmp/repair-mvp/jdy-reference-cache/latest.json"
+  page_size: 100
+  strict_validation: false
+  forms:
+    vehicles: ""
+    customers: ""
+    history_cases: ""
+    history_spares: ""
+    parts_catalog: ""
+    material_codes: ""
+    pricing: ""
+    inventory: ""
+    distance_matrix: ""
+    senior_skills: ""
+    staff_schedule: ""
+    engineer_users: ""
+    mine_engineers: ""
+  field_map:
+    vehicles:
+      vehicle_plate: ""
+      car_type: ""
+      customer_name: ""
+      vin: ""
+    customers:
+      customer_name: ""
+      province: ""
+      city: ""
+      county: ""
+      warehouse: ""
+    history_cases:
+      request_id: ""
+      vehicle_plate: ""
+      customer_name: ""
+      problem_desc: ""
+      repair_plan: ""
+      maintenance_members: ""
+      spares: ""
+    history_spares:
+      request_id: ""
+      spare_code: ""
+      spare_name: ""
+      quantity: ""
+    parts_catalog:
+      car_type: ""
+      code: ""
+      name: ""
+      quantity: ""
+    material_codes:
+      old_code: ""
+      new_code: ""
+      description: ""
+    pricing:
+      new_code: ""
+      new_name: ""
+      unit_cost: ""
+      labor_cost: ""
+      unit_price: ""
+      labor_price: ""
+      total_price: ""
+    inventory:
+      code: ""
+      model: ""
+      shenzhen_stock: ""
+      daliuta_stock: ""
+      ningmei_stock: ""
+    distance_matrix:
+      origin: ""
+      destination: ""
+      distance: ""
+    senior_skills:
+      engineer_name: ""
+      mechanical: ""
+      electrical: ""
+      hydraulic: ""
+      software: ""
+    staff_schedule:
+      engineer_name: ""
+      available_date: ""
+      last_task: ""
+    engineer_users:
+      engineer_name: ""
+      wecom_userid: ""
+      roles: ""
+      enabled: ""
+    mine_engineers:
+      mine_name: ""
+      engineer_name: ""
+
+worker:
+  # embedded: API 进程内自动处理 async_jobs；external: 单独运行 python -m worker.runner；
+  # manual: 仅保留 /api/internal/worker/run-once 调试入口。
+  mode: "embedded"
+  poll_interval_seconds: 2
+  batch_size: 10
+  max_retry: 3
+
+admin_filters:
+  request_statuses:
+    - "SUBMITTED"
+    - "PROCESSING"
+    - "PENDING_REVIEW"
+    - "WAITING_SPARE"
+    - "COMPLETED"
+    - "FAILED"
+  work_order_statuses:
+    - "CREATED"
+    - "DISPATCHED"
+    - "IN_PROGRESS"
+    - "DONE"
+    - "CANCELLED"
+
+deployment:
+  use_docker_compose: true
+  backend_container_name: "repair-mvp-api"
+  worker_container_name: "repair-mvp-worker"
+  ops_web_container_name: "repair-mvp-ops"
+  # Delta 自带 proxy 仅用于 standalone-proxy profile；统一站点部署时由
+  # projects/web-design-/gateway 读取 Docker labels 并自动路由。
+  proxy_container_name: "repair-mvp-proxy"
+  data_dir: "/tmp/repair-mvp"
+
+observability:
+  enable_request_log: true
+  enable_wecom_log: true
+  retain_notification_days: 30

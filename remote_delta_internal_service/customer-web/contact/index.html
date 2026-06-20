@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>联系客服</title>
+    <link rel="stylesheet" href="../styles.css" />
+  </head>
+  <body>
+    <div class="page">
+      <div class="panel">
+        <h1>联系客服</h1>
+        <p class="helper" id="contact-body">加载中…</p>
+        <div class="btn-row">
+          <a class="btn secondary" href="../requests/">返回我的请求</a>
+        </div>
+      </div>
+    </div>
+    <footer class="site-footer">
+      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer">ICP备案/许可证号：粤ICP备11016955号-5</a>
+    </footer>
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const requestNo = params.get('requestNo') || '未提供';
+      const phone = params.get('phone') || '未提供';
+      const statusText = params.get('statusText') || '待处理';
+      document.getElementById('contact-body').innerHTML = `
+        当前状态：<strong>${statusText}</strong><br />
+        联系客服时请提供请求编号 <strong>${requestNo}</strong> 与手机号 <strong>${phone}</strong>，
+        以便工作人员快速定位您的报修记录。`;
+    </script>
+  </body>
+</html>

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>提交成功</title>
+    <link rel="stylesheet" href="../styles.css" />
+  </head>
+  <body>
+    <div class="page">
+      <div class="panel">
+        <h1>提交成功</h1>
+        <p class="helper">请求编号：<strong id="request-no">—</strong></p>
+        <p class="helper">我们已收到您的报修信息，稍后可在「我的请求」中查看处理进度。</p>
+        <div class="btn-row">
+          <a class="btn primary" id="track-link" href="../requests/">查看我的请求</a>
+          <a class="btn secondary" href="../submit/">继续提交</a>
+        </div>
+      </div>
+    </div>
+    <footer class="site-footer">
+      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer">ICP备案/许可证号：粤ICP备11016955号-5</a>
+    </footer>
+    <script>
+      const params = new URLSearchParams(window.location.search);
+      const requestNo = params.get('requestNo') || '—';
+      const phone = params.get('phone') || '';
+      document.getElementById('request-no').textContent = requestNo;
+      if (phone) {
+        sessionStorage.setItem('repair-mvp-last-phone', phone);
+        document.getElementById('track-link').href = `../requests/?phone=${encodeURIComponent(phone)}`;
+      }
+    </script>
+  </body>
+</html>

@@ -1,0 +1,58 @@
+# Local credentials and runtime state
+.codex_tmp_ssh/
+.local/
+.env
+*.pem
+*.key
+*.crt
+*.db
+*.sqlite
+*.sqlite3
+
+# Editor and OS state
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
+
+# Python caches and virtual environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# Node dependencies and build outputs
+node_modules/
+dist/
+build/
+.next/
+
+# Generated reports, screenshots, and transfer bundles
+*.docx
+*.png
+!remote_frontends/web-design-/assets/*.png
+*.tar
+*-results.json
+*results*.json
+*-report-valid.json
+*-report*.md
+z1109-detail.json
+split-flow-test-review-continuation.json
+openapi-summary.json
+single-real-case-timing-cost-report*.json
+twenty-jdy-review-decisions*.json
+test-data-repair-requests*.json
+topology.html
+
+# Operational traces and old copied frontend snapshots
+continue_review_decisions.py
+run_flow_test.py
+run_split_flow_test.py
+trace_single_jdy_flow.py
+update_jdy_vehicle_form_tmp.py
+remote_frontends/delta_internal_service/
+remote_delta_internal_service/deploy/.generated/

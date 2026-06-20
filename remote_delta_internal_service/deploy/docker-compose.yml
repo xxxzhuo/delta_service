@@ -1,0 +1,97 @@
+services:
+  api:
+    build:
+      # Parent ``services/`` directory includes sibling package repos for Docker builds.
+      context: ../..
+      dockerfile: delta_internal_service/backend/Dockerfile
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.12-slim}
+        TORCH_PACKAGE: ${TORCH_PACKAGE:-torch==2.6.0}
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
+    container_name: repair-mvp-api
+    env_file:
+      - ./.env
+    environment:
+      APP_CONFIG_PATH: /app-config/app-config.yaml
+      DELTAEV_PUBLIC_ORIGIN: ${DELTAEV_PUBLIC_ORIGIN:-}
+      PYTHONPATH: /app
+    volumes:
+      - ../backend:/app:ro
+      - ./config/app-config.yaml:/app-config/app-config.yaml:ro
+      - repair_mvp_data:/tmp
+      - repair_mvp_data:/data
+      # Mount Delta Excel snapshots from the host so operators can upload files
+      # once to the workspace instead of copying them into containers after each restart.
+      - ../.local/delta-reference:/data/delta-reference
+      - ../../semantic-kernel-lite/.local/models:/models/semantic:ro
+    command: uvicorn app.main:create_app --factory --host 0.0.0.0 --port 18080
+    expose:
+      - "18080"
+    networks:
+      - default
+      - gateway
+    labels:
+      # The site gateway lives in `projects/web-design-/gateway` and watches
+      # labels on this shared Docker network. Keep the `/customer_request`
+      # prefix intact because Delta's configured base paths include it.
+      caddy: ${DELTAEV_GATEWAY_SITE_LABEL:-www.deltaev.cn}
+      caddy.handle: /customer_request/*
+      caddy.handle.reverse_proxy: "{{upstreams 18080}}"
+
+  worker:
+    build:
+      context: ../..
+      dockerfile: delta_internal_service/backend/Dockerfile
+      args:
+        PYTHON_IMAGE: ${PYTHON_IMAGE:-python:3.12-slim}
+        TORCH_PACKAGE: ${TORCH_PACKAGE:-torch==2.6.0}
+        TORCH_INDEX_URL: ${TORCH_INDEX_URL:-https://download.pytorch.org/whl/cpu}
+    container_name: repair-mvp-worker
+    env_file:
+      - ./.env
+    environment:
+      APP_CONFIG_PATH: /app-config/app-config.yaml
+      DELTAEV_PUBLIC_ORIGIN: ${DELTAEV_PUBLIC_ORIGIN:-}
+      PYTHONPATH: /app
+    volumes:
+      - ../backend:/app:ro
+      - ./config/app-config.yaml:/app-config/app-config.yaml:ro
+      - repair_mvp_data:/tmp
+      - repair_mvp_data:/data
+      # Keep worker and API reading the same host-managed Delta reference snapshot.
+      - ../.local/delta-reference:/data/delta-reference
+      - ../../semantic-kernel-lite/.local/models:/models/semantic:ro
+    command: python -m worker.runner
+    depends_on:
+      - api
+
+  # Defaults use Docker Hub. If pulls time out, set in `deploy/.env`, for example:
+  #   CADDY_IMAGE=docker.m.daocloud.io/library/caddy:2
+  #   PYTHON_IMAGE=docker.m.daocloud.io/library/python:3.12-slim
+  # or configure `/etc/docker/daemon.json` registry-mirrors and restart Docker.
+  proxy:
+    profiles:
+      - standalone-proxy
+    image: ${CADDY_IMAGE:-caddy:2}
+    container_name: repair-mvp-proxy
+    depends_on:
+      - api
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./.generated/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ../ops-web:/srv/ops-web:ro
+      - ../customer-web:/srv/customer-web:ro
+      - ../../web-design-:/srv/main-site:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  repair_mvp_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  gateway:
+    external: true

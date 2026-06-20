@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>我的维修请求</title>
+    <link rel="stylesheet" href="../styles.css" />
+  </head>
+  <body>
+    <div class="page">
+      <div class="panel">
+        <h1>我的维修请求</h1>
+        <p class="helper">使用提交时填写的手机号查询（与小程序一致）。</p>
+        <div class="form-item">
+          <label for="phone">联系电话</label>
+          <input id="phone" placeholder="请输入手机号" />
+        </div>
+        <div class="btn-row">
+          <button type="button" class="primary" id="load-btn">查询</button>
+          <a class="btn secondary" href="../submit/">提交新请求</a>
+          <a class="btn secondary" href="../">返回</a>
+        </div>
+      </div>
+      <div class="panel hidden" id="results-panel">
+        <h2 style="margin-top: 0">请求列表</h2>
+        <ul class="request-list" id="request-list"></ul>
+        <div id="request-detail" class="detail-card hidden"></div>
+      </div>
+    </div>
+    <footer class="site-footer">
+      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer">ICP备案/许可证号：粤ICP备11016955号-5</a>
+    </footer>
+    <script src="../js/api.js"></script>
+    <script src="../js/progress.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

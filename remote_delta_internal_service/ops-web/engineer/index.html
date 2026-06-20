@@ -1,0 +1,81 @@
+<!doctype html>
+<!-- Dedicated engineer portal. Only personal work orders are displayed here. -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>工程师工单台</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div>
+          <h1>工程师工单台</h1>
+          <p id="runtime-hint">正在加载运行时配置...</p>
+          <p id="current-user" class="helper">未登录</p>
+        </div>
+        <div class="topbar-actions">
+          <button id="refresh-all">刷新工单</button>
+          <button id="logout-btn">退出登录</button>
+        </div>
+      </header>
+
+      <section id="login-panel" class="panel hidden">
+        <h2>工程师登录</h2>
+        <p>请使用企业微信账号与系统密码登录；多身份账号将固定为<strong>工程师</strong>会话。</p>
+        <form id="login-form" class="form-grid">
+          <label>
+            企业微信账号
+            <input type="text" name="user_id" autocomplete="username" />
+          </label>
+          <label>
+            密码
+            <input type="password" name="password" autocomplete="current-password" />
+          </label>
+          <button type="submit">登录</button>
+        </form>
+      </section>
+
+      <section id="engineer-shell" class="hidden">
+      <section class="summary-grid">
+        <article class="summary-card">
+          <span>我的工单总数</span>
+          <strong id="summary-total">0</strong>
+        </article>
+        <article class="summary-card">
+          <span>待执行</span>
+          <strong id="summary-dispatched">0</strong>
+        </article>
+        <article class="summary-card">
+          <span>处理中</span>
+          <strong id="summary-in-progress">0</strong>
+        </article>
+        <article class="summary-card">
+          <span>已完成</span>
+          <strong id="summary-done">0</strong>
+        </article>
+      </section>
+
+      <main>
+        <section class="panel split-layout">
+          <div>
+            <div class="toolbar">
+              <select id="work-order-status-filter"></select>
+              <button id="load-work-orders">查询我的工单</button>
+            </div>
+            <div id="work-order-list" class="list"></div>
+          </div>
+          <div>
+            <div id="work-order-detail" class="detail empty-state">请选择一个工单查看详情</div>
+          </div>
+        </section>
+      </main>
+      </section>
+    </div>
+    <footer class="site-footer">
+      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer">ICP备案/许可证号：粤ICP备11016955号-5</a>
+    </footer>
+    <script src="app.js"></script>
+  </body>
+</html>

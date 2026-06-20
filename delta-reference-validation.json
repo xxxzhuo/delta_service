@@ -1,0 +1,125 @@
+{
+  "data_dir": "C:\\Users\\18762\\Documents\\delta_service\\.local\\delta-reference",
+  "ok": true,
+  "files": [
+    {
+      "name": "一车一档_一矿一档_大工技能_排班.xlsx",
+      "exists": true,
+      "size": 13809
+    },
+    {
+      "name": "维修历史记录.xlsx",
+      "exists": true,
+      "size": 15960
+    },
+    {
+      "name": "地理位置.xlsx",
+      "exists": true,
+      "size": 8063
+    },
+    {
+      "name": "售后物料出库_车型到物料.xlsx",
+      "exists": true,
+      "size": 15495
+    },
+    {
+      "name": "售后服保仓最新安全库存表.xlsx",
+      "exists": true,
+      "size": 13549
+    },
+    {
+      "name": "一料多码.xlsx",
+      "exists": true,
+      "size": 15330
+    },
+    {
+      "name": "售后物料清单报价单.xlsx",
+      "exists": true,
+      "size": 21913
+    }
+  ],
+  "checks": [
+    {
+      "file": "一车一档_一矿一档_大工技能_排班.xlsx",
+      "sheet": "一车一档",
+      "ok": true,
+      "message": "表头行 1，数据行数约 80",
+      "missing_headers": []
+    },
+    {
+      "file": "一车一档_一矿一档_大工技能_排班.xlsx",
+      "sheet": "一矿一档机会报表",
+      "ok": true,
+      "message": "表头行 1，数据行数约 19",
+      "missing_headers": []
+    },
+    {
+      "file": "一车一档_一矿一档_大工技能_排班.xlsx",
+      "sheet": "大工技能表",
+      "ok": true,
+      "message": "表头行 1，数据行数约 5",
+      "missing_headers": []
+    },
+    {
+      "file": "一车一档_一矿一档_大工技能_排班.xlsx",
+      "sheet": "维修人员排班",
+      "ok": true,
+      "message": "日期列 14 个，大工行 5 行",
+      "missing_headers": []
+    },
+    {
+      "file": "维修历史记录.xlsx",
+      "sheet": "售后申请",
+      "ok": true,
+      "message": "前8行内找到 6/6 个关键表头",
+      "missing_headers": []
+    },
+    {
+      "file": "地理位置.xlsx",
+      "sheet": "距离矩阵",
+      "ok": true,
+      "message": "地点列 22 行，目的地表头 23 个",
+      "missing_headers": []
+    },
+    {
+      "file": "售后物料出库_车型到物料.xlsx",
+      "sheet": "车型 sheet",
+      "ok": true,
+      "message": "有效车型 sheet 8 个",
+      "missing_headers": []
+    },
+    {
+      "file": "售后服保仓最新安全库存表.xlsx",
+      "sheet": "安全库存",
+      "ok": true,
+      "message": "表头行 1，数据行数约 250",
+      "missing_headers": []
+    },
+    {
+      "file": "一料多码.xlsx",
+      "sheet": "一料多码",
+      "ok": true,
+      "message": "表头行 1，数据行数约 300",
+      "missing_headers": []
+    },
+    {
+      "file": "售后物料清单报价单.xlsx",
+      "sheet": "报价单",
+      "ok": true,
+      "message": "表头行 2，数据行数约 300",
+      "missing_headers": []
+    }
+  ],
+  "sample_vehicle_plates": [
+    "Z1150",
+    "Z1148",
+    "Z1136",
+    "Z1149",
+    "Z1114",
+    "Z1113",
+    "Z1105",
+    "Z1112",
+    "Z1103",
+    "Z1106"
+  ]
+}

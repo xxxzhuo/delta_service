@@ -1,0 +1,39 @@
+<!doctype html>
+<!-- 浏览器版客户入口；微信内仍可继续使用小程序页面。 -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>维修服务 · 客户入口</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="page">
+      <div class="panel">
+        <h1>客户服务中心（网页版）</h1>
+        <p class="helper" id="runtime-hint">加载中…</p>
+        <p class="helper">
+          与微信小程序共用同一套后端接口。电脑或手机浏览器均可在此提交维修请求并查询处理进度。
+        </p>
+        <div class="nav-links">
+          <a class="btn primary" href="/customer_request/customer/submit/">提交维修请求</a>
+          <a class="btn secondary" href="/customer_request/customer/requests/">查询我的请求</a>
+        </div>
+      </div>
+    </div>
+    <script src="js/api.js"></script>
+    <script>
+      CustomerApi.loadRuntimeConfig()
+        .then((config) => {
+          document.getElementById('runtime-hint').textContent =
+            `服务已连接，可提交维修请求或查询处理进度`;
+        })
+        .catch((error) => {
+          document.getElementById('runtime-hint').textContent = error.message;
+        });
+    </script>
+    <footer class="site-footer">
+      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer">ICP备案/许可证号：粤ICP备11016955号-5</a>
+    </footer>
+  </body>
+</html>

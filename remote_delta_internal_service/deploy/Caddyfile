@@ -1,0 +1,6 @@
+# Placeholder only. The real Caddy config is rendered to `deploy/.generated/Caddyfile`
+# from `deploy/config/app-config.yaml`.
+#
+# Execute one of the following before starting services:
+# - `bash deploy/render.sh`
+# - `bash deploy/start.sh`

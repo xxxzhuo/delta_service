@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>提交维修请求</title>
+    <link rel="stylesheet" href="../styles.css" />
+  </head>
+  <body>
+    <div class="page">
+      <div class="panel">
+        <h1>提交维修请求</h1>
+        <p class="runtime-hint" id="runtime-hint"></p>
+        <form id="submit-form">
+          <div class="form-item">
+            <label for="customer_name">客户姓名</label>
+            <input id="customer_name" name="customer_name" required placeholder="请输入姓名" />
+          </div>
+          <div class="form-item">
+            <label for="customer_phone">联系电话</label>
+            <input id="customer_phone" name="customer_phone" required placeholder="请输入手机号" />
+          </div>
+          <div class="form-item">
+            <label for="vehicle_plate" id="vehicle-plate-label">车牌号（可选）</label>
+            <input id="vehicle_plate" name="vehicle_plate" placeholder="如无车辆可不填" />
+          </div>
+          <div class="form-item">
+            <label>
+              <input type="checkbox" id="service_suspension" name="service_suspension" />
+              车辆是否停运
+            </label>
+          </div>
+          <div class="form-item">
+            <label for="location">报修地点</label>
+            <input id="location" name="location" required placeholder="例如 A栋302" />
+          </div>
+          <div class="form-item">
+            <label for="problem_type">问题类型</label>
+            <span class="field-hint" id="problem-type-hint">0 / 128</span>
+            <input id="problem_type" name="problem_type" required maxlength="128" placeholder="例如 空调故障" />
+            <span class="field-error hidden" id="problem_type-error"></span>
+          </div>
+          <div class="form-item">
+            <label for="problem_desc">问题描述</label>
+            <textarea id="problem_desc" name="problem_desc" required placeholder="请描述故障现象"></textarea>
+          </div>
+          <div class="form-item">
+            <label>附件（可选）</label>
+            <input type="file" id="attachment-input" multiple />
+            <div id="attachment-list"></div>
+          </div>
+          <div class="btn-row">
+            <button type="submit" class="primary" id="submit-btn">提交请求</button>
+            <a class="btn secondary" href="../requests/">查看我的请求</a>
+            <a class="btn secondary" href="../">返回</a>
+          </div>
+        </form>
+      </div>
+    </div>
+    <footer class="site-footer">
+      <a href="https://beian.miit.gov.cn/" target="_blank" rel="noreferrer">ICP备案/许可证号：粤ICP备11016955号-5</a>
+    </footer>
+    <script src="../js/api.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>
