@@ -77,16 +77,6 @@ def _semantic_rank(
     with the legacy textual top candidates before final reranking.
     """
 
-    documents = [_history_document(item) for item in history_cases]
-    fault_text = extract_fault_text(request.description)
-    query = " ".join(str(value or "") for value in (fault_text, car_info.get("car_type"), car_info.get("customer_name")))
-    semantic_results = SemanticSearchPipeline(embedding_provider(config)).search(query, documents, top_k=config.semantic.top_k_history)
-    combined: dict[str, dict[str, Any]] = {}
-    for result in semantic_results:
-        item = _enrich_result(result.document.metadata, score=result.score, request=request, car_info=car_info)
-        item["_semantic_score"] = result.score
-        combined[str(item.get("request_id") or id(item))] = item
-
     textual_ranked = _textual_rank(
         request=request,
         car_info=car_info,
@@ -94,7 +84,20 @@ def _semantic_rank(
         config=config,
         manifest=manifest,
     )
-    for item in textual_ranked[: config.semantic.top_k_history]:
+    candidate_limit = max(config.open_analysis.history_retrieval.top_k_raw, config.semantic.top_k_history)
+    candidate_rows = textual_ranked[:candidate_limit]
+    documents = [_history_document(item) for item in candidate_rows]
+    fault_text = extract_fault_text(request.description)
+    query = " ".join(str(value or "") for value in (fault_text, car_info.get("car_type"), car_info.get("customer_name")))
+    provider = embedding_provider(config)
+    semantic_results = SemanticSearchPipeline(provider).search(query, documents, top_k=min(config.semantic.top_k_history, len(documents)))
+    combined: dict[str, dict[str, Any]] = {}
+    for result in semantic_results:
+        item = _enrich_result(result.document.metadata, score=result.score, request=request, car_info=car_info)
+        item["_semantic_score"] = result.score
+        combined[str(item.get("request_id") or id(item))] = item
+
+    for item in candidate_rows:
         key = str(item.get("request_id") or id(item))
         existing = combined.get(key)
         if existing:
@@ -198,12 +201,15 @@ def _history_selection_prompt() -> str:
     """Return the business prompt for LLM-assisted history evidence selection."""
 
     return (
-        "你是矿车售后历史案例审计助手。只能从用户提供的 candidates 中选择售后申请单号，"
-        "不得编造单号、故障、物料或维修方案。你需要判断每条候选是 direct_evidence、"
-        "analogical_evidence、contextual_evidence 还是 non_applicable。左/右、前/后等方向差异"
-        "不应自动排除：若属于镜像件或同结构件，可作为 analogical_evidence 支持维修模式，"
+        "你是矿用防爆电动车售后历史案例审计助手。你的任务不是简单判断文本相似，"
+        "而是从候选历史案例中筛选对当前故障诊断、维修方案、备件判断有实际参考价值的证据。"
+        "只能从用户提供的 candidates 中选择售后申请单号，不得编造单号、故障、物料或维修方案。"
+        "需要综合判断故障表现、子系统/故障链路、车型、车架号、是否停运、是否安全问题、"
+        "历史维修方案是否可迁移、历史备件是否对当前维修动作有参考价值。"
+        "你需要判断每条候选是 direct_evidence、analogical_evidence、contextual_evidence 还是 non_applicable。"
+        "左/右、前/后等方向差异不应自动排除：若属于镜像件或同结构件，可作为 analogical_evidence 支持维修模式，"
         "但不能直接迁移方向敏感物料编码。只有泛化症状重合且部件/机制不同的案例才应排除。"
-        "只返回 JSON，不要输出 Markdown。"
+        "reason/evidence_notes 要说明可迁移部分和限制，不要输出思考过程。只返回 JSON，不要输出 Markdown。"
     )
 
 

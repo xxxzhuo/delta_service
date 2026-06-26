@@ -1,35 +1,56 @@
 <!doctype html>
-<!-- 浏览器版客户入口；微信内仍可继续使用小程序页面。 -->
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>维修服务 · 客户入口</title>
+    <title>客户服务中心</title>
     <link rel="stylesheet" href="styles.css" />
   </head>
-  <body>
-    <div class="page">
-      <div class="panel">
-        <h1>客户服务中心（网页版）</h1>
-        <p class="helper" id="runtime-hint">加载中…</p>
-        <p class="helper">
-          与微信小程序共用同一套后端接口。电脑或手机浏览器均可在此提交维修请求并查询处理进度。
-        </p>
-        <div class="nav-links">
-          <a class="btn primary" href="/customer_request/customer/submit/">提交维修请求</a>
-          <a class="btn secondary" href="/customer_request/customer/requests/">查询我的请求</a>
+  <body class="home-page">
+    <main class="home-shell">
+      <section class="home-hero" aria-labelledby="home-title">
+        <div class="home-brand">
+          <img class="brand-logo" src="assets/delta-logo.png" alt="德塔" />
+          <span class="brand-text">德塔维修服务</span>
         </div>
-      </div>
-    </div>
+
+        <div class="home-content">
+          <p class="service-label">售后服务入口</p>
+          <h1 id="home-title">客户服务中心</h1>
+          <p class="home-subtitle">提交设备维修需求，实时查询服务进度。</p>
+          <p class="service-status" id="runtime-hint">正在连接服务...</p>
+
+          <div class="home-actions" aria-label="客户服务操作">
+            <a class="btn primary home-action" href="/customer_request/customer/submit/">提交维修请求</a>
+            <a class="btn secondary home-action" href="/openclaw/customer/">OpenClaw 智能推荐版</a>
+            <a class="btn secondary home-action" href="/customer_request/customer/requests/">查询服务进度</a>
+          </div>
+        </div>
+
+        <div class="service-promise" aria-label="服务承诺">
+          <div>
+            <strong>快速受理</strong>
+            <span>提交后及时进入服务流程</span>
+          </div>
+          <div>
+            <strong>进度可查</strong>
+            <span>随时了解当前处理状态</span>
+          </div>
+          <div>
+            <strong>专人跟进</strong>
+            <span>维修任务由工程师处理</span>
+          </div>
+        </div>
+      </section>
+    </main>
     <script src="js/api.js"></script>
     <script>
       CustomerApi.loadRuntimeConfig()
         .then((config) => {
-          document.getElementById('runtime-hint').textContent =
-            `服务已连接，可提交维修请求或查询处理进度`;
+          document.getElementById('runtime-hint').textContent = '服务正常';
         })
         .catch((error) => {
-          document.getElementById('runtime-hint').textContent = error.message;
+          document.getElementById('runtime-hint').textContent = '服务暂时不可用，请稍后重试';
         });
     </script>
     <footer class="site-footer">

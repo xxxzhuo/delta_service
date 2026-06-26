@@ -68,7 +68,11 @@ def build_order(
             "staff": selected_proposal.get("staff"),
             "distance": selected_proposal.get("distance"),
             "total_cost": selected_proposal.get("total_cost"),
+            "material_revenue": selected_proposal.get("material_revenue"),
+            "onsite_service_fee": selected_proposal.get("onsite_service_fee"),
+            "distance_surcharge": selected_proposal.get("distance_surcharge"),
+            "travel_fee": selected_proposal.get("travel_fee"),
+            "total_revenue": selected_proposal.get("total_revenue"),
             "total_profit": selected_proposal.get("total_profit"),
         },
     }
-

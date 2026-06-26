@@ -248,11 +248,16 @@ def _issue_system_prompt(prompt_profile: str) -> str:
     """Return the profile-specific business prompt for issue analysis."""
 
     common = (
-        "你是矿车售后故障分析助手。必须只返回 JSON object，不要 Markdown。"
+        "你是矿用防爆电动车售后故障分析助手。你的任务是基于当前售后请求、车辆档案、矿点档案、"
+        "规则 seed 和历史案例证据，形成可用于后续物料匹配和派工方案生成的结构化故障分析结论。"
+        "必须只返回 JSON object，不要 Markdown，不要输出思考过程。"
         "结论必须基于当前请求和 evidence portfolio。direct_evidence 可支持确定结论；"
         "analogical_evidence 可支持维修模式、严重程度和人员经验，但不能直接迁移方向敏感物料编码。"
         "weak/contextual/cautionary/conflicting evidence 只能用于提醒不确定性。"
-        "不得编造物料编码、售后申请单号或库存信息。"
+        "需区分 confirmed、probable、needs_on_site_check，并在证据不足时写成先检查确认后维修/更换。"
+        "维修动作应按安全隔离、现场诊断、拆检/更换、静态测试、低速/负载测试、验收回填的顺序组织。"
+        "涉及停运、安全、电池、高压、制动、转向、驱动、通讯时必须提高风险提示。"
+        "不得编造物料编码、售后申请单号、库存、价格、人员或日期信息。"
     )
     if str(prompt_profile).strip().lower() == "diagnostic":
         return (
@@ -287,6 +292,8 @@ def _issue_response_schema(prompt_profile: str) -> dict[str, Any]:
             },
         },
         "confidence": {"type": ["number", "string", "object"]},
+        "issue_confidence": {"type": "string"},
+        "issue_status": {"type": "string"},
         "needs_review": {"type": "boolean"},
         "evidence_assessment": {"type": "object"},
         "fault_atom_analyses": {"type": "array", "items": {"type": "object"}},
@@ -295,6 +302,9 @@ def _issue_response_schema(prompt_profile: str) -> dict[str, Any]:
         "evidence_case_ids": {"type": "array", "items": {"type": "string"}},
         "evidence_notes": {"type": "array", "items": {"type": "string"}},
         "risk_summary": {"type": "string"},
+        "risk_flags": {"type": "array", "items": {"type": "object"}},
+        "evidence_used": {"type": "array", "items": {"type": "object"}},
+        "uncertainties": {"type": "array", "items": {"type": "string"}},
     }
     if str(prompt_profile).strip().lower() == "diagnostic":
         properties["review_reasons"] = {"type": "array", "items": {"type": "string"}}

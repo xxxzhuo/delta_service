@@ -1,6 +1,6 @@
 # 维修请求处理系统 MVP 配置（可提交 Git 的安全模板）
 #
-# JWT、微信/企微/Server酱 等密钥请写在 deploy/.env（见 deploy/.env.example）。
+# JWT、微信/企微等密钥请写在 deploy/.env。
 # 内部用户 MVP 登录密码暂仍写在本文件 security.internal_users，后续将迁到数据库。
 #
 # 最小必填项（YAML 与 .env 组合）：
@@ -9,8 +9,7 @@
 # 3. REPAIR_WECHAT_APP_ID / REPAIR_WECHAT_APP_SECRET（或 yaml 非空）
 # 4. REPAIR_JWT_SECRET
 # 5. notifications.provider
-# 6. provider=serverchan 时需 REPAIR_SERVERCHAN_SEND_KEY
-# 7. provider=wecom 时需 REPAIR_WECOM_CORP_ID / AGENT_ID / AGENT_SECRET
+# 6. provider=wecom 时需 REPAIR_WECOM_CORP_ID / AGENT_ID / AGENT_SECRET
 
 app:
   name: repair-request-mvp
@@ -47,21 +46,10 @@ storage:
 security:
   jwt_secret: ""
   internal_users:
-    - userid: "SanFeng"
+    - userid: "zhangjunbao"
       name: "张君宝"
-      roles:
-        - "admin"
-        - "dispatcher"
-        - "engineer"
-      password: ""
-    - userid: "eng_li"
-      name: "工程师 李四"
-      role: "engineer"
-      password: ""
-    - userid: "eng_wang"
-      name: "工程师 王五"
-      role: "engineer"
-      password: ""
+      role: "admin"
+      password: "123456"
 
 wechat_miniprogram:
   app_id: ""
@@ -70,7 +58,8 @@ wechat_miniprogram:
   devtools_disable_domain_check: true
 
 notifications:
-  provider: "serverchan"
+  provider: "wecom"
+  work_order_provider: "wecom"
   button_text: "查看详情"
 
 wecom:
@@ -81,14 +70,14 @@ wecom:
   aes_key: ""
   # 待审核：legacy 写法（userid 列表）；也可用 review_reminder_targets 结构化配置
   review_receivers:
-    - "SanFeng"
+    - "zhangjunbao"
   # 工单兜底接收人（无 engineer_wecom_userid 时）；也可用 work_order_targets
   default_work_order_receivers:
-    - "SanFeng"
+    - "zhangjunbao"
   # 示例（启用 wecom 后生效，与 review_receivers 二选一即可）：
   # review_reminder_targets:
   #   - type: user
-  #     ids: ["SanFeng"]
+  #     ids: ["zhangjunbao"]
   #   - type: webhook
   #     url: "https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=YOUR_KEY"
   # work_order_targets:
@@ -112,22 +101,22 @@ mock_processor:
     - plan_code: "A"
       title: "方案A：当日快速上门"
       summary: "优先安排最近班次排查设备基础故障"
-      engineer_name: "张君宝"
-      engineer_wecom_userid: "SanFeng"
+      engineer_name: "李四"
+      engineer_wecom_userid: "lisi"
       scheduled_at: "2026-05-04 09:00:00"
       task_content: "现场检查设备电源、线路与基础运行状态"
     - plan_code: "B"
       title: "方案B：标准检修"
       summary: "安排常规检修并准备常用备件"
-      engineer_name: "李工"
-      engineer_wecom_userid: "eng_li"
+      engineer_name: "王五"
+      engineer_wecom_userid: "wangwu"
       scheduled_at: "2026-05-04 14:00:00"
       task_content: "检查外机、清理滤网，并视情况补充制冷剂"
     - plan_code: "C"
       title: "方案C：延后深度处理"
       summary: "安排较长时间窗口进行专项检测"
-      engineer_name: "王工"
-      engineer_wecom_userid: "eng_wang"
+      engineer_name: "赵六"
+      engineer_wecom_userid: "zhaoliu"
       scheduled_at: "2026-05-05 10:00:00"
       task_content: "进行深度检测并输出详细维修记录"
 
@@ -181,7 +170,7 @@ delta_processor:
     embedding_provider: "sentence_transformers"
     embedding_model: "/models/semantic/bge-m3"
     reranker_provider: "textual"
-    index_backend: "memory"
+    index_backend: "sklearn"
     cache_dir: "/tmp/repair-mvp/semantic-cache"
     top_k_history: 10
     top_k_materials: 5
@@ -201,6 +190,11 @@ jiandaoyun:
   host: "https://api.jiandaoyun.com/api"
   app_id: ""
   cache_path: "/tmp/repair-mvp/jdy-reference-cache/latest.json"
+  local_db_path: "/mnt/data/services/delta_internal_service/.local/runtime/jdy-reference.db"
+  # Optional read-only runtime snapshot DB. When set, request processing reads
+  # jdy_reference_snapshots from this lighter DB while sync continues to write
+  # raw/logical/snapshot tables to local_db_path.
+  snapshot_db_path: ""
   page_size: 100
   strict_validation: false
   forms:

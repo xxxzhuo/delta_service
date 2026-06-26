@@ -15,6 +15,7 @@ import time
 
 from app.core.config import Settings
 from delta_customer_request import (
+    CsvReferenceDataProvider,
     ExcelReferenceDataProvider,
     JiandaoyunReferenceDataProvider,
     ReferenceDataSnapshot,
@@ -72,7 +73,12 @@ class DeltaReferenceDataService:
             )
             return provider.current_snapshot()
         if processor_settings.reference_data_provider == 'jiandaoyun_sqlite':
-            provider = SqliteJiandaoyunReferenceDataProvider(self.settings.jiandaoyun.local_db_path)
+            db_path = self.settings.jiandaoyun.snapshot_db_path or self.settings.jiandaoyun.local_db_path
+            provider = SqliteJiandaoyunReferenceDataProvider(db_path)
+            return provider.current_snapshot()
+        if processor_settings.reference_data_provider == 'csv':
+            data_dir = Path(processor_settings.reference_data_dir)
+            provider = CsvReferenceDataProvider(data_dir)
             return provider.current_snapshot()
 
         data_dir = Path(processor_settings.reference_data_dir)

@@ -1,0 +1,49 @@
+<view class="container">
+  <view class="card">
+    <view class="section-title">我的请求</view>
+    <view class="form-item">
+      <text>手机号</text>
+      <input class="input" placeholder="请输入提交时使用的手机号" value="{{phone}}" bindinput="onPhoneInput" />
+    </view>
+    <button class="primary-btn" bindtap="loadRequests">查询请求</button>
+  </view>
+
+  <view wx:for="{{requests}}" wx:key="id" class="card" style="margin-top: 20rpx;" bindtap="selectRequest" data-request-id="{{item.id}}">
+    <view>{{item.request_no}}</view>
+    <view style="margin-top: 10rpx;">{{item.problem_type}} | {{item.location}}</view>
+    <view style="margin-top: 10rpx; color: #64748b;">点击查看当前处理状态</view>
+  </view>
+
+  <view wx:if="{{loaded && requests.length === 0}}" class="card" style="margin-top: 20rpx; color: #64748b;">
+    暂无请求记录
+  </view>
+
+  <view wx:if="{{selectedRequest}}" class="card" style="margin-top: 20rpx;">
+    <view class="section-title">请求详情</view>
+    <view>请求编号：{{selectedRequest.request.request_no}}</view>
+    <view style="margin-top: 10rpx;">客户：{{selectedRequest.request.customer_name}}</view>
+    <view wx:if="{{selectedRequest.request.vehicle_plate}}" style="margin-top: 10rpx;">车牌号：{{selectedRequest.request.vehicle_plate}}</view>
+    <view style="margin-top: 10rpx;">问题：{{selectedRequest.request.problem_type}}</view>
+    <view style="margin-top: 10rpx;">描述：{{selectedRequest.request.problem_desc}}</view>
+    <view style="margin-top: 10rpx;"><text class="status-tag">{{selectedRequest.progress.statusText}}</text></view>
+    <view class="section-title" style="margin-top: 24rpx;">处理进度</view>
+    <view>{{selectedRequest.progress.statusText}}</view>
+    <view wx:if="{{selectedRequest.progress.engineerName}}" style="margin-top: 10rpx;">
+      维修工程师：{{selectedRequest.progress.engineerName}}
+    </view>
+    <view wx:if="{{selectedRequest.progress.scheduledAt}}" style="margin-top: 10rpx;">
+      预期日期：{{selectedRequest.progress.scheduledAt}}
+    </view>
+    <view wx:if="{{selectedRequest.progress.completedAt}}" style="margin-top: 10rpx;">
+      完成日期：{{selectedRequest.progress.completedAt}}
+    </view>
+    <view wx:if="{{selectedRequest.progress.showContactButton}}" style="margin-top: 16rpx;">
+      <button bindtap="goToContact">{{selectedRequest.progress.contactButtonText}}</button>
+    </view>
+    <view class="section-title" style="margin-top: 24rpx;">已上传附件</view>
+    <view wx:if="{{selectedRequest.attachments.length === 0}}" style="color: #64748b;">当前没有上传附件</view>
+    <view wx:for="{{selectedRequest.attachments}}" wx:key="*this" class="card" style="margin-top: 16rpx; background: #f8fbff;">
+      <view style="word-break: break-all;">{{item}}</view>
+    </view>
+  </view>
+</view>

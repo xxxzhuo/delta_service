@@ -98,7 +98,7 @@ class ServerSettings(BaseModel):
     def review_entry_url(self) -> str:
         """Return the review landing page used in enterprise notifications."""
 
-        return f"{self.ops_base_url}/{self.review_page_hash.lstrip('#')}" if not self.review_page_hash.startswith('#') else f"{self.ops_base_url}/{self.review_page_hash}"
+        return f"{self.admin_base_url}/{self.review_page_hash.lstrip('#')}" if not self.review_page_hash.startswith('#') else f"{self.admin_base_url}/{self.review_page_hash}"
 
     @property
     def engineer_base_url(self) -> str:
@@ -116,6 +116,18 @@ class ServerSettings(BaseModel):
 class DatabaseSettings(BaseModel):
     url: str
     echo_sql: bool = False
+
+
+class BusinessDataSettings(BaseModel):
+    """Runtime business-state persistence backend.
+
+    `sqlalchemy` keeps the historical database behavior. `csv` runs the ORM on
+    an in-memory SQLite database and persists all business tables to CSV after
+    each commit, so production no longer depends on a SQLite file.
+    """
+
+    provider: Literal['sqlalchemy', 'csv'] = 'sqlalchemy'
+    dir: str = '/mnt/data/services/delta_internal_service/.local/runtime/business-csv'
 
 
 class StorageSettings(BaseModel):
@@ -291,7 +303,8 @@ class NotificationSettings(BaseModel):
     production-oriented WeCom path ready for later rollout.
     """
 
-    provider: Literal['mock', 'wecom', 'serverchan'] = 'mock'
+    provider: Literal['mock', 'wecom'] = 'mock'
+    work_order_provider: Literal['', 'mock', 'wecom'] = ''
     button_text: str = '查看详情'
 
 
@@ -340,6 +353,7 @@ class DeltaProcessorProposalPolicySettings(BaseModel):
     """Proposal-generation constants passed into the Delta processor."""
 
     travel_cost_per_km: float = 1.5
+    distance_included_km: float = 100.0
     urgent_emergency_threshold: int = 8
     urgent_sum_threshold: int = 15
     default_reorder_days_text: str = '15-45'
@@ -348,16 +362,15 @@ class DeltaProcessorProposalPolicySettings(BaseModel):
 class DeltaProcessorSemanticSettings(BaseModel):
     """Semantic search settings shared by Delta strategy variants.
 
-    Model-backed providers are optional. The default textual provider keeps
-    local tests and fallback deployments free of heavyweight model downloads
-    while still exercising the semantic-kernel-lite pipeline contract.
+    Production defaults use the local bge-m3 SentenceTransformers model. Test
+    and lightweight deployments may still override the provider to ``textual``.
     """
 
     enabled: bool = True
-    embedding_provider: Literal['textual', 'sentence_transformers'] = 'textual'
+    embedding_provider: Literal['textual', 'sentence_transformers'] = 'sentence_transformers'
     embedding_model: str = 'BAAI/bge-m3'
     reranker_provider: Literal['none', 'textual', 'bge'] = 'textual'
-    index_backend: Literal['memory', 'faiss'] = 'memory'
+    index_backend: Literal['memory', 'faiss', 'sklearn'] = 'sklearn'
     cache_dir: str = '/tmp/repair-mvp/semantic-cache'
     top_k_history: int = 10
     top_k_materials: int = 5
@@ -436,7 +449,7 @@ class DeltaProcessorSettings(BaseModel):
 
     enabled: bool = False
     mode: Literal['mock', 'delta'] = 'mock'
-    reference_data_provider: Literal['excel', 'jiandaoyun', 'jiandaoyun_sqlite'] = 'excel'
+    reference_data_provider: Literal['excel', 'csv', 'jiandaoyun', 'jiandaoyun_sqlite'] = 'excel'
     reference_data_dir: str = '/data/delta-reference'
     artifact_mode: Literal['none', 'memory', 'filesystem', 'object_store'] = 'none'
     agent_mode: Literal['deterministic', 'llm', 'hybrid'] = 'deterministic'
@@ -460,6 +473,7 @@ class JiandaoyunSettings(BaseModel):
     field_map: dict[str, dict[str, str]] = Field(default_factory=dict)
     cache_path: str = '/tmp/repair-mvp/jdy-reference-cache/latest.json'
     local_db_path: str = '/mnt/data/services/delta_internal_service/.local/runtime/jdy-reference.db'
+    snapshot_db_path: str = ''
     page_size: int = 100
     strict_validation: bool = False
 
@@ -503,10 +517,17 @@ class ObservabilitySettings(BaseModel):
     retain_notification_days: int = 30
 
 
+class ApiProtectionSettings(BaseModel):
+    enable_rate_limit: bool = True
+    rate_limit_per_minute: int = 300
+    timeout_seconds: float = 30.0
+
+
 class Settings(BaseModel):
     app: AppSettings
     server: ServerSettings
     database: DatabaseSettings
+    business_data: BusinessDataSettings = Field(default_factory=BusinessDataSettings)
     storage: StorageSettings
     security: SecuritySettings
     wechat_miniprogram: WeChatMiniProgramSettings
@@ -520,6 +541,7 @@ class Settings(BaseModel):
     admin_filters: AdminFiltersSettings
     deployment: DeploymentSettings
     observability: ObservabilitySettings
+    api_protection: ApiProtectionSettings = Field(default_factory=ApiProtectionSettings)
 
     @property
     def attachment_base_url(self) -> str:
@@ -598,12 +620,5 @@ def build_public_runtime_config(settings: Settings) -> dict[str, Any]:
             'enabled': settings.delta_processor.enabled and settings.delta_processor.mode == 'delta',
             'requireVehiclePlate': settings.delta_processor.require_vehicle_plate,
         },
-        'internalUsers': [
-            {
-                'userid': person.userid,
-                'name': person.name,
-                'roles': list(person.roles),
-            }
-            for person in settings.security.internal_persons
-        ],
+        'internalUsers': [],
     }

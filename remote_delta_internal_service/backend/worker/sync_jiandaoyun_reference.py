@@ -7,6 +7,8 @@ import json
 from typing import Any
 
 from app.core.config import get_settings
+from app.db.session import get_session_factory, init_db
+from app.services.engineer_identity import backfill_engineer_assignments, sync_engineer_identity_map
 from delta_customer_request.reference_data.sqlite_jiandaoyun import (
     latest_sync_status,
     sync_jiandaoyun_to_sqlite,
@@ -44,6 +46,7 @@ def run_sync() -> dict[str, Any]:
         page_size=settings.jiandaoyun.page_size,
         strict_validation=settings.jiandaoyun.strict_validation,
     )
+    identity_result = _sync_engineer_identities(settings)
     return {
         "status": "success",
         "local_db_path": settings.jiandaoyun.local_db_path,
@@ -51,6 +54,20 @@ def run_sync() -> dict[str, Any]:
         "row_counts": snapshot.row_counts,
         "validation_warning_count": len(snapshot.validation_warnings),
         "validation_warnings_sample": snapshot.validation_warnings[:20],
+        "engineer_identity_map_changed": identity_result["identity_map_changed"],
+        "engineer_assignment_backfilled": identity_result["assignment_backfilled"],
+    }
+
+
+def _sync_engineer_identities(settings) -> dict[str, int]:
+    init_db()
+    with get_session_factory()() as session:
+        identity_changed = sync_engineer_identity_map(session, settings)
+        assignment_changed = backfill_engineer_assignments(session, settings)
+        session.commit()
+    return {
+        "identity_map_changed": identity_changed,
+        "assignment_backfilled": assignment_changed,
     }
 
 

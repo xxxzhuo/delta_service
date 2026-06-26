@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import re
+from time import perf_counter
 from typing import Any
 
 from delta_customer_request.config import ServiceConfig
@@ -207,6 +208,7 @@ def _apply_llm_review_gate(
     rebuilt_required: dict[str, dict[str, Any]] = {}
     rebuilt_unknown = dict(spare_unknown)
     downgraded: list[dict[str, Any]] = []
+    orderable_statuses = {"matched_ready", "matched_code_map_missing"}
     for row in review_rows:
         if row.get("status") == "matched_ready" and _llm_review_requires_manual(row):
             review = row.get("llm_candidate_review") or {}
@@ -220,12 +222,17 @@ def _apply_llm_review_gate(
             rebuilt_unknown[history_name] = _unknown_payload_from_review_row(row, reason=reason)
             downgraded.append({"history_name": history_name, "reason": reason, "llm_candidate_review": review})
             continue
-        if row.get("status") != "matched_ready":
+        if row.get("status") not in orderable_statuses:
             continue
         payload = _required_payload_from_review_row(row)
         if not payload:
             continue
         code, item = payload
+        if row.get("status") == "matched_code_map_missing":
+            item["code_map_missing"] = True
+            item["review_required"] = True
+            item["review_note"] = "一料多码映射缺失，已按最高相关性候选物料编码使用，需人工复核编码关系。"
+            item["match_evidence"]["code_map_missing"] = True
         existing = rebuilt_required.get(code)
         if existing:
             existing["quantity"] = int(existing.get("quantity") or 0) + int(item.get("quantity") or 0)
@@ -302,10 +309,12 @@ def _material_selection_prompt() -> str:
     """Return the business prompt for material candidate disambiguation."""
 
     return (
-        "你是矿车售后物料候选审查助手。只能从 candidates 中选择物料 id，不得编造物料名或编码。"
-        "历史物料名、历史编码、候选物料名、候选编码和规格必须共同判断。"
-        "如果多个候选相似、编码映射缺失、方向/规格不确定或证据不足，必须返回 needs_review=true。"
-        "只返回 JSON object，不要 Markdown。"
+        "你是矿用防爆电动车售后物料候选审查助手。你的任务是在程序已检索出的当前车型物料候选中，"
+        "选择最符合当前故障和维修动作的物料。只能从 candidates 中选择物料 id，不得编造物料名、编码、"
+        "新编码、价格、库存或仓库。历史物料名、历史编码、候选物料名、候选编码、规格和维修动作必须共同判断。"
+        "如果多个候选相似、候选不足、同名异件、编码映射缺失、方向/规格不确定或证据不足，必须返回 needs_review=true。"
+        "一料多码缺失不阻断流程，但必须在 reason 或 evidence 中说明需要复核。"
+        "只返回 JSON object，不要 Markdown，不要输出思考过程。"
     )
 
 
@@ -412,7 +421,9 @@ def run_material_stage(
     material_candidate_provider = "textual_rule"
     material_disambiguation_provider = "none"
     embedding_error: dict[str, Any] | None = None
+    embedding_touch_ms: float | None = None
     if mode in {"local_model", "local_model_llm"}:
+        embedding_started_at = perf_counter()
         try:
             material_candidate_provider = _touch_embedding_provider(config)
         except Exception as error:
@@ -425,6 +436,8 @@ def run_material_stage(
                 f"Material embedding provider trace failed; kept deterministic material matching: "
                 f"{type(error).__name__}: {error}"
             )
+        finally:
+            embedding_touch_ms = round((perf_counter() - embedding_started_at) * 1000, 2)
     if mode in {"textual_llm", "local_model_llm", "llm_only"}:
         material_disambiguation_provider = config.llm.provider
 
@@ -445,6 +458,8 @@ def run_material_stage(
         trace["material_llm_model"] = config.llm.model
     if embedding_error:
         trace["material_embedding_error"] = embedding_error
+    if embedding_touch_ms is not None:
+        trace["material_embedding_provider_touch_ms"] = embedding_touch_ms
     if llm_errors:
         trace["material_llm_errors"] = llm_errors
     if llm_review_downgrades:

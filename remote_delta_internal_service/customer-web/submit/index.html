@@ -14,15 +14,16 @@
         <form id="submit-form">
           <div class="form-item">
             <label for="customer_name">客户姓名</label>
-            <input id="customer_name" name="customer_name" required placeholder="请输入姓名" />
+            <input id="customer_name" name="customer_name" placeholder="车牌识别后可自动补全" />
           </div>
           <div class="form-item">
             <label for="customer_phone">联系电话</label>
-            <input id="customer_phone" name="customer_phone" required placeholder="请输入手机号" />
+            <input id="customer_phone" name="customer_phone" placeholder="选填" />
           </div>
           <div class="form-item">
             <label for="vehicle_plate" id="vehicle-plate-label">车牌号（可选）</label>
             <input id="vehicle_plate" name="vehicle_plate" placeholder="如无车辆可不填" />
+            <div class="field-hint hidden" id="vehicle-lookup-hint"></div>
           </div>
           <div class="form-item">
             <label>
@@ -32,12 +33,12 @@
           </div>
           <div class="form-item">
             <label for="location">报修地点</label>
-            <input id="location" name="location" required placeholder="例如 A栋302" />
+            <input id="location" name="location" placeholder="车牌识别后可自动补全" />
           </div>
           <div class="form-item">
             <label for="problem_type">问题类型</label>
             <span class="field-hint" id="problem-type-hint">0 / 128</span>
-            <input id="problem_type" name="problem_type" required maxlength="128" placeholder="例如 空调故障" />
+            <input id="problem_type" name="problem_type" maxlength="128" placeholder="可选，例如空调故障" />
             <span class="field-error hidden" id="problem_type-error"></span>
           </div>
           <div class="form-item">

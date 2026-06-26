@@ -53,11 +53,11 @@ class RepairRequestCreate(BaseModel):
     uses that signal when ranking urgency.
     """
 
-    customer_name: str = Field(min_length=1, max_length=64)
-    customer_phone: str = Field(min_length=1, max_length=32)
+    customer_name: str = Field(default='', max_length=64)
+    customer_phone: str = Field(default='', max_length=32)
     vehicle_plate: str = Field(default='', max_length=32)
-    location: str = Field(min_length=1, max_length=255)
-    problem_type: str = Field(min_length=1, max_length=128)
+    location: str = Field(default='', max_length=255)
+    problem_type: str = Field(default='', max_length=128)
     problem_desc: str = Field(min_length=1)
     service_suspension: bool = False
     attachments: list[str] = Field(default_factory=list)
@@ -115,12 +115,29 @@ class ReviewDecisionSubmit(BaseModel):
 
 
 class RedispatchRequest(BaseModel):
-    operator_name: str = '管理员'
+    operator_name: str = 'admin'
     engineer_name: str
     engineer_wecom_userid: str = ''
     scheduled_at: str
     remark: str = ''
     task_content: str | None = None
+
+
+class ScheduleAdjustmentSubmit(BaseModel):
+    """Drag-and-drop schedule adjustment payload."""
+
+    work_order_id: int
+    target_engineer_name: str = ''
+    target_engineer_userid: str = ''
+    scheduled_date: str
+    schedule_window: str
+    reason: str = Field(default='', max_length=1000)
+
+
+class ScheduleAdjustmentReview(BaseModel):
+    """Admin decision payload for an engineer schedule adjustment request."""
+
+    comment: str = ''
 
 
 class ReprocessRequest(BaseModel):
@@ -181,4 +198,4 @@ class RuntimeConfigResponse(BaseModel):
     requestStatuses: list[str]
     workOrderStatuses: list[str]
     deltaProcessor: PublicDeltaProcessorConfig = Field(default_factory=PublicDeltaProcessorConfig)
-    internalUsers: list[PublicInternalUser]
+    internalUsers: list[PublicInternalUser] = Field(default_factory=list)

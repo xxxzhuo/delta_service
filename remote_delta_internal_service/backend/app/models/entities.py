@@ -17,12 +17,13 @@ from sqlalchemy import JSON, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
+from app.core.timezone import beijing_now
 
 
 def utcnow() -> datetime:
-    """Return a naive UTC timestamp suitable for SQLite storage."""
+    """Return a naive Beijing timestamp suitable for SQLite storage."""
 
-    return datetime.utcnow()
+    return beijing_now()
 
 
 class RepairRequest(Base):
@@ -54,6 +55,7 @@ class RepairRequest(Base):
 
     plans: Mapped[list['RequestPlan']] = relationship(back_populates='request', cascade='all, delete-orphan')
     decisions: Mapped[list['ReviewDecision']] = relationship(back_populates='request', cascade='all, delete-orphan')
+    decision_audits: Mapped[list['DecisionAuditRecord']] = relationship(back_populates='request', cascade='all, delete-orphan')
     work_orders: Mapped[list['WorkOrder']] = relationship(back_populates='request', cascade='all, delete-orphan')
     processing_results: Mapped[list['RequestProcessingResult']] = relationship(back_populates='request', cascade='all, delete-orphan')
 
@@ -119,6 +121,28 @@ class ReviewDecision(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
     request: Mapped[RepairRequest] = relationship(back_populates='decisions')
+    audit_records: Mapped[list['DecisionAuditRecord']] = relationship(back_populates='review_decision', cascade='all, delete-orphan')
+
+
+class DecisionAuditRecord(Base):
+    """AI-versus-human decision sample retained for later optimization."""
+
+    __tablename__ = 'decision_audit_records'
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[int] = mapped_column(ForeignKey('repair_requests.id'), index=True)
+    review_decision_id: Mapped[int] = mapped_column(ForeignKey('review_decisions.id'), index=True)
+    base_plan_code: Mapped[str | None] = mapped_column(String(8), nullable=True)
+    decision_type: Mapped[str] = mapped_column(String(32), index=True)
+    ai_original_plan_json: Mapped[dict] = mapped_column(JSON)
+    human_final_plan_json: Mapped[dict] = mapped_column(JSON)
+    changed_fields_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    reviewer_user_id: Mapped[str] = mapped_column(String(64), default='')
+    reviewer_name: Mapped[str] = mapped_column(String(64), default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+    request: Mapped[RepairRequest] = relationship(back_populates='decision_audits')
+    review_decision: Mapped[ReviewDecision] = relationship(back_populates='audit_records')
 
 
 class WorkOrder(Base):
@@ -160,6 +184,65 @@ class WorkOrderEvent(Base):
     work_order: Mapped[WorkOrder] = relationship(back_populates='events')
 
 
+class ScheduleAssignment(Base):
+    """Current schedule slot for one work order."""
+
+    __tablename__ = 'schedule_assignments'
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    work_order_id: Mapped[int] = mapped_column(ForeignKey('work_orders.id'), unique=True, index=True)
+    engineer_userid: Mapped[str] = mapped_column(String(128), index=True)
+    engineer_name: Mapped[str] = mapped_column(String(64))
+    scheduled_date: Mapped[str] = mapped_column(String(10), index=True)
+    schedule_window: Mapped[str] = mapped_column(String(16), index=True)
+    status: Mapped[str] = mapped_column(String(32), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class ScheduleAdjustmentRequest(Base):
+    """Schedule move requested by an engineer or confirmed by an administrator."""
+
+    __tablename__ = 'schedule_adjustment_requests'
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    work_order_id: Mapped[int] = mapped_column(ForeignKey('work_orders.id'), index=True)
+    original_engineer_userid: Mapped[str] = mapped_column(String(128), default='')
+    original_engineer_name: Mapped[str] = mapped_column(String(64), default='')
+    original_scheduled_date: Mapped[str] = mapped_column(String(10), default='')
+    original_schedule_window: Mapped[str] = mapped_column(String(16), default='')
+    target_engineer_userid: Mapped[str] = mapped_column(String(128), default='')
+    target_engineer_name: Mapped[str] = mapped_column(String(64), default='')
+    target_scheduled_date: Mapped[str] = mapped_column(String(10))
+    target_schedule_window: Mapped[str] = mapped_column(String(16))
+    reason: Mapped[str] = mapped_column(Text, default='')
+    source: Mapped[str] = mapped_column(String(32), index=True)
+    status: Mapped[str] = mapped_column(String(32), index=True)
+    requester_userid: Mapped[str] = mapped_column(String(128), default='')
+    requester_name: Mapped[str] = mapped_column(String(64), default='')
+    reviewer_name: Mapped[str] = mapped_column(String(64), default='')
+    review_comment: Mapped[str] = mapped_column(Text, default='')
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class EngineerIdentityMap(Base):
+    """Canonical engineer identity mapping used by dispatch and engineer login."""
+
+    __tablename__ = 'engineer_identity_map'
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    engineer_id: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    engineer_name: Mapped[str] = mapped_column(String(64), index=True)
+    wecom_userid: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    source: Mapped[str] = mapped_column(String(64), default='jiandaoyun')
+    active: Mapped[int] = mapped_column(Integer, default=1, index=True)
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
 class NotificationLog(Base):
     """Outbound enterprise notification trace for audit and troubleshooting."""
 
@@ -174,6 +257,25 @@ class NotificationLog(Base):
     request_payload: Mapped[dict] = mapped_column(JSON)
     response_payload: Mapped[dict] = mapped_column(JSON)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class NotificationOutbox(Base):
+    """Durable queue for outbound notification delivery attempts."""
+
+    __tablename__ = 'notification_outbox'
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    biz_type: Mapped[str] = mapped_column(String(64), index=True)
+    biz_id: Mapped[int] = mapped_column(Integer, index=True)
+    receiver: Mapped[str] = mapped_column(String(255), default='')
+    target_specs_json: Mapped[list] = mapped_column(JSON, default=list)
+    payload_json: Mapped[dict] = mapped_column(JSON)
+    status: Mapped[str] = mapped_column(String(32), index=True)
+    retry_count: Mapped[int] = mapped_column(Integer, default=0)
+    next_attempt_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    last_error: Mapped[str] = mapped_column(Text, default='')
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
 
 
 class AsyncJob(Base):

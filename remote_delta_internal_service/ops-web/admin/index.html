@@ -1,4 +1,4 @@
-<!doctype html>
+﻿<!doctype html>
 <!--
   Administrator-only internal portal (full work-order control + dispatcher views).
 -->
@@ -18,6 +18,10 @@
           <p id="current-user" class="helper">未登录</p>
         </div>
         <div class="topbar-actions">
+          <div id="notification-mode-control" class="mode-control hidden" aria-live="polite">
+            <span id="notification-mode-label">通知模式：加载中</span>
+            <button id="toggle-notification-mode" type="button" class="secondary-btn">切换模式</button>
+          </div>
           <button id="refresh-all">刷新数据</button>
           <button id="logout-btn">退出登录</button>
         </div>
@@ -68,6 +72,7 @@
         <button class="tab active" data-tab="reviews">待决策项</button>
         <button class="tab" data-tab="requests">请求列表</button>
         <button class="tab" data-tab="work-orders">工单列表</button>
+        <button class="tab hidden" data-tab="engineer-schedule">大工排班</button>
       </nav>
 
       <main>
@@ -110,6 +115,15 @@
             <div>
               <div id="work-order-detail" class="detail empty-state">请选择一个工单查看详情</div>
             </div>
+          </div>
+        </section>
+
+        <section id="tab-engineer-schedule" class="tab-panel hidden">
+          <div class="panel">
+            <div class="toolbar">
+              <button id="load-engineer-schedule">刷新大工排班</button>
+            </div>
+            <div id="engineer-schedule" class="schedule-board"></div>
           </div>
         </section>
       </main>

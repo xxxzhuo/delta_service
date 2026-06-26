@@ -37,6 +37,10 @@ ENV_SERVERCHAN_SEND_KEY = 'REPAIR_SERVERCHAN_SEND_KEY'
 ENV_SERVERCHAN_CHANNEL = 'REPAIR_SERVERCHAN_CHANNEL'
 ENV_SERVERCHAN_OPENID = 'REPAIR_SERVERCHAN_OPENID'
 ENV_NOTIFICATIONS_PROVIDER = 'REPAIR_NOTIFICATIONS_PROVIDER'
+ENV_NOTIFICATION_PROVIDER = 'REPAIR_NOTIFICATION_PROVIDER'
+ENV_NOTIFICATION_WORK_ORDER_PROVIDER = 'REPAIR_NOTIFICATION_WORK_ORDER_PROVIDER'
+ENV_BUSINESS_DATA_PROVIDER = 'REPAIR_BUSINESS_DATA_PROVIDER'
+ENV_BUSINESS_DATA_DIR = 'REPAIR_BUSINESS_DATA_DIR'
 ENV_DELTA_ENABLED = 'REPAIR_DELTA_ENABLED'
 ENV_DELTA_MODE = 'REPAIR_DELTA_MODE'
 ENV_DELTA_REFERENCE_DATA_PROVIDER = 'REPAIR_DELTA_REFERENCE_DATA_PROVIDER'
@@ -48,6 +52,7 @@ ENV_JDY_FORMS_JSON = 'JDY_FORMS_JSON'
 ENV_JDY_FIELD_MAP_JSON = 'JDY_FIELD_MAP_JSON'
 ENV_JDY_CACHE_PATH = 'JDY_CACHE_PATH'
 ENV_JDY_LOCAL_DB_PATH = 'JDY_LOCAL_DB_PATH'
+ENV_JDY_SNAPSHOT_DB_PATH = 'JDY_SNAPSHOT_DB_PATH'
 ENV_SEMANTIC_EMBEDDING_PROVIDER = 'REPAIR_SEMANTIC_EMBEDDING_PROVIDER'
 ENV_SEMANTIC_EMBEDDING_MODEL = 'REPAIR_SEMANTIC_EMBEDDING_MODEL'
 ENV_LLM_PROVIDER = 'REPAIR_LLM_PROVIDER'
@@ -116,7 +121,7 @@ def _apply_internal_user_passwords(raw: dict[str, Any], passwords_json: str) -> 
         password_map = json.loads(passwords_json)
     except json.JSONDecodeError as exc:
         raise ConfigSecretError(
-            f'{ENV_INTERNAL_USER_PASSWORDS} 必须是 JSON 对象，例如 {{"SanFeng":"your-password"}}',
+            f'{ENV_INTERNAL_USER_PASSWORDS} 必须是 JSON 对象，例如 {{"zhangjunbao":"your-password"}}',
         ) from exc
     if not isinstance(password_map, dict):
         raise ConfigSecretError(f'{ENV_INTERNAL_USER_PASSWORDS} 必须是 JSON 对象（userid -> password）')
@@ -175,8 +180,17 @@ def apply_env_overrides(raw: dict[str, Any]) -> dict[str, Any]:
     if send_key := _env(ENV_SERVERCHAN_SEND_KEY):
         _set_nested(raw, 'serverchan.send_key', send_key)
 
-    if provider := _env(ENV_NOTIFICATIONS_PROVIDER):
+    if provider := (_env(ENV_NOTIFICATION_PROVIDER) or _env(ENV_NOTIFICATIONS_PROVIDER)):
         _set_nested(raw, 'notifications.provider', provider)
+
+    if work_order_provider := _env(ENV_NOTIFICATION_WORK_ORDER_PROVIDER):
+        _set_nested(raw, 'notifications.work_order_provider', work_order_provider)
+
+    if business_data_provider := _env(ENV_BUSINESS_DATA_PROVIDER):
+        _set_nested(raw, 'business_data.provider', business_data_provider)
+
+    if business_data_dir := _env(ENV_BUSINESS_DATA_DIR):
+        _set_nested(raw, 'business_data.dir', business_data_dir)
 
     if enabled := _env(ENV_DELTA_ENABLED):
         _set_nested(raw, 'delta_processor.enabled', _bool_env_value(enabled))
@@ -216,6 +230,9 @@ def apply_env_overrides(raw: dict[str, Any]) -> dict[str, Any]:
 
     if jdy_local_db_path := _env(ENV_JDY_LOCAL_DB_PATH):
         _set_nested(raw, 'jiandaoyun.local_db_path', jdy_local_db_path)
+
+    if jdy_snapshot_db_path := _env(ENV_JDY_SNAPSHOT_DB_PATH):
+        _set_nested(raw, 'jiandaoyun.snapshot_db_path', jdy_snapshot_db_path)
 
     if embedding_provider := _env(ENV_SEMANTIC_EMBEDDING_PROVIDER):
         _set_nested(raw, 'delta_processor.semantic.embedding_provider', embedding_provider)
@@ -270,13 +287,9 @@ def validate_required_secrets(raw: dict[str, Any]) -> None:
 
     notifications = raw.get('notifications') or {}
     provider = str(notifications.get('provider', 'mock')).strip()
+    work_order_provider = str(notifications.get('work_order_provider', '')).strip()
 
-    if provider == 'serverchan':
-        serverchan = raw.get('serverchan') or {}
-        if not str(serverchan.get('send_key', '')).strip():
-            missing.append(ENV_SERVERCHAN_SEND_KEY)
-
-    if provider == 'wecom':
+    if 'wecom' in {provider, work_order_provider}:
         wecom = raw.get('wecom') or {}
         for field, env_name in (
             ('corp_id', ENV_WECOM_CORP_ID),

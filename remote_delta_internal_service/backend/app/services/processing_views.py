@@ -71,6 +71,11 @@ def _proposal_rows(proposals: dict[str, Any]) -> list[dict[str, Any]]:
                 'distance': proposal.get('distance'),
                 'distance_warning': proposal.get('distance_warning') or '',
                 'total_cost': proposal.get('total_cost'),
+                'material_revenue': proposal.get('material_revenue'),
+                'onsite_service_fee': proposal.get('onsite_service_fee'),
+                'distance_surcharge': proposal.get('distance_surcharge'),
+                'travel_fee': proposal.get('travel_fee'),
+                'total_revenue': proposal.get('total_revenue'),
                 'total_profit': proposal.get('total_profit'),
             }
         )
@@ -226,6 +231,94 @@ def _material_relevance_rows(rows_payload: list[Any]) -> list[dict[str, Any]]:
     return rows
 
 
+def _included_material_relevance_rows(rows_payload: list[Any]) -> list[dict[str, Any]]:
+    """Return historical material relevance rows that were allowed into matching."""
+
+    included_decisions = {'include_exact', 'include_analogical_review'}
+    return [
+        item
+        for item in rows_payload or []
+        if isinstance(item, dict) and str(item.get('decision') or '') in included_decisions
+    ]
+
+
+def _material_review_has_candidate(review_rows: list[Any]) -> bool:
+    """Whether current-vehicle material matching found any usable candidate."""
+
+    for item in review_rows or []:
+        if not isinstance(item, dict):
+            continue
+        selected = item.get('selected_candidate') if isinstance(item.get('selected_candidate'), dict) else {}
+        if selected.get('parts_name') or selected.get('parts_code'):
+            return True
+        for candidate in item.get('candidates') or []:
+            if isinstance(candidate, dict) and (candidate.get('parts_name') or candidate.get('parts_code')):
+                return True
+    return False
+
+
+def _material_review_needs_confirmation(review_rows: list[Any]) -> bool:
+    """Whether a candidate exists but code/price/stock data still needs human review."""
+
+    incomplete_statuses = {
+        'matched_code_map_missing',
+        'ambiguous_candidates',
+        'no_reliable_match',
+        'price_missing',
+        'inventory_missing',
+        'warehouse_missing',
+    }
+    for item in review_rows or []:
+        if not isinstance(item, dict):
+            continue
+        status = str(item.get('status') or '')
+        selected = item.get('selected_candidate') if isinstance(item.get('selected_candidate'), dict) else {}
+        if status in incomplete_statuses:
+            return True
+        if selected and not selected.get('material_code_found'):
+            return True
+        if item.get('price_missing') or item.get('inventory_missing') or item.get('warehouse_missing'):
+            return True
+    return False
+
+
+def _material_status_text(relevance_payload: list[Any], review_payload: list[Any]) -> str:
+    """Classify material matching without calling related historical evidence a miss."""
+
+    if _included_material_relevance_rows(relevance_payload):
+        return '已命中历史相关物料，当前车型物料需人工确认'
+    if _material_review_has_candidate(review_payload):
+        if _material_review_needs_confirmation(review_payload):
+            return '已命中候选物料，编码/价格/库存需人工确认'
+        return '已命中候选物料，待调度员复核后派工'
+    return '未匹配到可用物料'
+
+
+def _material_manual_reason_rows(relevance_payload: list[Any], review_payload: list[Any]) -> list[dict[str, Any]]:
+    """Human-facing material review reasons with internal codes removed."""
+
+    if _included_material_relevance_rows(relevance_payload):
+        return [
+            {
+                'label': '确认事项 1',
+                'value': '部分历史物料与当前故障相关，但当前车型物料编码或一料多码未完全确认，请调度员核对候选物料后提交。',
+            }
+        ]
+    if _material_review_has_candidate(review_payload):
+        return [
+            {
+                'label': '确认事项 1',
+                'value': '物料已找到候选项，但编码、价格、库存或仓库信息不完整，请人工确认后派工。',
+            }
+        ]
+    return [
+        {
+            'label': '确认事项 1',
+            'value': '未匹配到可用物料，请补充当前车型物料或人工录入备件后提交。',
+        }
+    ]
+
+
 def _quality_warning_rows(processing_result: dict[str, Any], *payloads: dict[str, Any]) -> list[dict[str, Any]]:
     """Return non-fatal processor warnings as explicit Ops review rows."""
 
@@ -246,30 +339,71 @@ def _quality_warning_rows(processing_result: dict[str, Any], *payloads: dict[str
 
 
 def _manual_review_reason_rows(*payloads: dict[str, Any]) -> list[dict[str, Any]]:
-    """Render structured manual-review reasons for dispatcher diagnosis.
+    """Render human-readable manual-review reasons without stage/code details."""
 
-    Delta result payloads can carry reasons as strings or dictionaries. The
-    view normalizes both forms so ops-web can show exactly which data gap or
-    matcher ambiguity forced a manual step.
-    """
+    readable_rows = _readable_manual_review_reason_rows(*payloads)
+    if readable_rows:
+        return readable_rows
+
+    return [{'label': '确认事项 1', 'value': '该请求需要人工确认后再派工。'}]
+
+
+def _readable_manual_review_reason_rows(*payloads: dict[str, Any]) -> list[dict[str, Any]]:
+    """Return readable Chinese reason rows without exposing stage/code/details."""
 
     rows: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    summaries: list[str] = []
+
+    def add(text: Any) -> None:
+        value = str(text or '').strip()
+        if not value or value in seen:
+            return
+        rows.append({'label': f'\u539f\u56e0 {len(rows) + 1}', 'value': value})
+        seen.add(value)
+
+    structured_reasons: list[dict[str, Any]] = []
     for payload in payloads:
         if not isinstance(payload, dict):
             continue
+        summary = str(payload.get('manual_review_reason_summary') or '').strip()
+        if summary and summary not in summaries:
+            summaries.append(summary)
+        for reason in payload.get('manual_review_reasons_readable') or []:
+            add(reason)
         for reason in payload.get('manual_review_reasons') or []:
             if isinstance(reason, dict):
-                rows.append(
-                    {
-                        '阶段': reason.get('stage') or 'unknown',
-                        '原因码': reason.get('code') or 'MANUAL_REVIEW',
-                        '原因': reason.get('message') or reason.get('user_message') or reason.get('reason') or '',
-                        '详情': reason.get('details') or {},
-                    }
-                )
-            else:
-                rows.append({'阶段': 'unknown', '原因码': 'MANUAL_REVIEW', '原因': str(reason), '详情': {}})
+                structured_reasons.append(reason)
+
+    if summaries:
+        return [{'label': '\u603b\u7ed3', 'value': '\uff1b'.join(summaries)}]
+    if rows:
+        return rows
+
+    for reason in structured_reasons:
+        add(_manual_review_reason_text(reason))
     return rows
+
+
+def _manual_review_reason_text(reason: dict[str, Any]) -> str:
+    """Convert one structured reason into a concise Chinese action sentence."""
+
+    code = str(reason.get('code') or 'MANUAL_REVIEW')
+    message = str(reason.get('message') or reason.get('user_message') or reason.get('reason') or '').strip()
+    details = reason.get('details') if isinstance(reason.get('details'), dict) else {}
+    material_name = str(details.get('name') or details.get('history_name') or details.get('material_key') or '').strip()
+    material = f'\u201c{material_name}\u201d' if material_name else ''
+    templates = {
+        'SPARE_UNKNOWN': '\u7269\u6599{material}\u672a\u80fd\u81ea\u52a8\u786e\u8ba4\uff0c\u8bf7\u8c03\u5ea6\u5458\u6838\u5bf9\u5019\u9009\u7269\u6599\u3001\u7f16\u7801\u548c\u9700\u6c42\u6570\u91cf\u3002',
+        'MATERIAL_CODE_MAP_MISSING': '\u7269\u6599{material}\u7f3a\u5c11\u4e00\u6599\u591a\u7801\u6620\u5c04\uff0c\u8bf7\u5148\u786e\u8ba4\u7f16\u7801\u5173\u7cfb\u540e\u518d\u6d3e\u5de5\u3002',
+        'MATERIAL_MATCH_AMBIGUOUS': '\u7269\u6599{material}\u5b58\u5728\u591a\u4e2a\u76f8\u4f3c\u5019\u9009\uff0c\u8bf7\u4eba\u5de5\u9009\u5b9a\u6700\u5408\u9002\u7684\u7269\u6599\u3002',
+        'MATERIAL_EVIDENCE_REVIEW_REQUIRED': '\u5386\u53f2\u6848\u4f8b\u4e2d\u6709\u7269\u6599\u8bc1\u636e\uff0c\u4f46\u5f53\u524d\u8bf7\u6c42\u65e0\u6cd5\u5b89\u5168\u81ea\u52a8\u4e0b\u5355\uff0c\u8bf7\u4eba\u5de5\u590d\u6838\u3002',
+        'SPARE_STOCK_PENDING': '\u5907\u4ef6\u5e93\u5b58\u6216\u5e93\u5b58\u5730\u4e0d\u6ee1\u8db3\u6d3e\u5de5\u8981\u6c42\uff0c\u8bf7\u786e\u8ba4\u8c03\u62e8\u6216\u8865\u8d27\u5b89\u6392\u3002',
+        'DATA_QUALITY_WARNING': '\u53c2\u8003\u6570\u636e\u5b58\u5728\u8d28\u91cf\u63d0\u793a\uff0c\u8bf7\u8c03\u5ea6\u5458\u6838\u5bf9\u540e\u518d\u6d3e\u5de5\u3002',
+    }
+    if code in templates:
+        return templates[code].format(material=material)
+    return message or '\u8be5\u8bf7\u6c42\u9700\u8981\u4eba\u5de5\u786e\u8ba4\u540e\u518d\u6d3e\u5de5\u3002'
 
 
 def _open_stage_trace_rows(processing_result: dict[str, Any], analysis: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -397,7 +531,6 @@ def build_processing_view(processing_result: dict[str, Any] | None) -> dict[str,
     result = processing_result.get('result') or {}
     if status == 'completed':
         proposals = analysis.get('proposals') or {}
-        material_relevance = _material_relevance_rows(analysis.get('material_relevance_rows') or [])
         sections = [
             {
                 'type': 'issue',
@@ -410,8 +543,6 @@ def build_processing_view(processing_result: dict[str, Any] | None) -> dict[str,
                 ],
             },
         ]
-        if material_relevance:
-            sections.append({'type': 'material_relevance', 'title': '历史物料相关性筛选', 'items': material_relevance})
         sections.extend(
             [
                 {'type': 'spares', 'title': '备件与仓库', 'items': _spare_rows(analysis.get('spare_required') or {})},
@@ -433,31 +564,39 @@ def build_processing_view(processing_result: dict[str, Any] | None) -> dict[str,
     if status == 'human_fallback':
         fallback = processing_result.get('human_fallback') or {}
         spare_unknown = fallback.get('spare_unknown') or fallback.get('spare_unknow') or {}
-        material_relevance = _material_relevance_rows(fallback.get('material_relevance_rows') or analysis.get('material_relevance_rows') or [])
-        material_review = _material_match_review_rows(fallback.get('spare_match_review') or analysis.get('spare_match_review') or [])
+        material_review_payload = fallback.get('spare_match_review') or analysis.get('spare_match_review') or []
+        material_relevance_payload = fallback.get('material_relevance_rows') or analysis.get('material_relevance_rows') or []
+        material_review = _material_match_review_rows(material_review_payload)
+        material_relevance = _material_relevance_rows(material_relevance_payload)
+        quality_warnings = _quality_warning_rows(processing_result, fallback, analysis)
+        material_status = _material_status_text(material_relevance_payload, material_review_payload)
         sections = [
             {
                 'type': 'issue',
                 'title': '已识别故障',
                 'items': [
                     {'label': '确认故障', 'value': fallback.get('confirmed_issue') or analysis.get('confirmed_issue') or '待确认'},
-                    {'label': '维修建议', 'value': fallback.get('repair_plan') or analysis.get('repair_plan') or '待确认'},
+                    {'label': '维修结论', 'value': fallback.get('repair_plan') or analysis.get('repair_plan') or '待确认'},
                 ],
             },
         ]
-        manual_review_reasons = _manual_review_reason_rows(fallback, analysis)
+        manual_review_reasons = _material_manual_reason_rows(material_relevance_payload, material_review_payload)
+        if not any(row.get('value') for row in manual_review_reasons):
+            manual_review_reasons = _manual_review_reason_rows(fallback, analysis)
         if manual_review_reasons:
             sections.append({'type': 'manual_review_reasons', 'title': '人工确认原因', 'items': manual_review_reasons})
         if material_relevance:
             sections.append({'type': 'material_relevance', 'title': '历史物料相关性筛选', 'items': material_relevance})
         if material_review:
             sections.append({'type': 'material_match_review', 'title': '物料匹配明细', 'items': material_review})
+        if quality_warnings:
+            sections.append({'type': 'quality_warnings', 'title': '质量提示', 'items': quality_warnings})
         sections.append({'type': 'unknown_spares', 'title': '未知物料', 'items': _spare_rows(spare_unknown)})
         return {
             'processor_status': status,
             'display_kind': 'material_review',
             'title': '需要人工确认物料',
-            'summary': '系统无法自动匹配部分物料，不能直接生成 order.json。',
+            'summary': material_status,
             'operator_next_action': '请确认未知物料，必要时基于人工方案补充工程师、时间和任务内容。',
             'customer_status_text': '待处理，客服将联系您',
             'sections': sections,
@@ -473,15 +612,12 @@ def build_processing_view(processing_result: dict[str, Any] | None) -> dict[str,
         reasons = waiting.get('pending_spare_reasons') or []
         if isinstance(reasons, str):
             reasons = [reasons]
-        material_relevance = _material_relevance_rows(waiting.get('material_relevance_rows') or analysis.get('material_relevance_rows') or [])
         sections = [
             {'type': 'pending_reasons', 'title': '缺货原因', 'items': [{'label': f'原因 {index + 1}', 'value': reason} for index, reason in enumerate(reasons)]},
         ]
         manual_review_reasons = _manual_review_reason_rows(waiting, analysis)
         if manual_review_reasons:
             sections.append({'type': 'manual_review_reasons', 'title': '人工确认原因', 'items': manual_review_reasons})
-        if material_relevance:
-            sections.append({'type': 'material_relevance', 'title': '历史物料相关性筛选', 'items': material_relevance})
         sections.extend(
             [
                 {'type': 'spares', 'title': '所需备件', 'items': _spare_rows(waiting.get('spare_required') or analysis.get('spare_required') or {})},

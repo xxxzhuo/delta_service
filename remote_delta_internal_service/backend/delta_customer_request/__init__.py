@@ -21,6 +21,7 @@ from .config import (
     ServiceConfig,
 )
 from .models import CustomerRequest, WorkflowResult
+from .reference_data.csv_loader import CsvReferenceDataProvider
 from .reference_data.excel_loader import ExcelReferenceDataProvider
 from .reference_data.jiandaoyun_loader import JiandaoyunReferenceDataProvider
 from .reference_data.models import ReferenceDataSnapshot
@@ -29,6 +30,7 @@ from .service import process_customer_request
 
 __all__ = [
     "CustomerRequest",
+    "CsvReferenceDataProvider",
     "ExcelReferenceDataProvider",
     "HistoryRetrievalStageConfig",
     "IssueAnalysisStageConfig",

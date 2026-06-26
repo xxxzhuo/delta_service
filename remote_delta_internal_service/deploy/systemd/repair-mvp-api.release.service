@@ -1,0 +1,22 @@
+[Unit]
+Description=Repair MVP API from release symlink
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=ubuntu
+Group=ubuntu
+WorkingDirectory=/mnt/data/services/delta_internal_service/deploy/current/backend
+EnvironmentFile=/mnt/data/services/delta_internal_service/deploy/current/deploy/.env
+Environment=APP_CONFIG_PATH=/mnt/data/services/delta_internal_service/deploy/current/deploy/config/app-config.host.yaml
+Environment=PYTHONPATH=/mnt/data/services/delta_internal_service/deploy/current/backend
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=REPAIR_SEMANTIC_EMBEDDING_PROVIDER=textual
+ExecStart=/mnt/data/services/.venvs/repair-mvp/bin/uvicorn app.main:create_app --factory --host 127.0.0.1 --port 18080
+Restart=on-failure
+RestartSec=3
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

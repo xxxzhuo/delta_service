@@ -1,0 +1,28 @@
+@import '../../app.wxss';
+
+.field-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16rpx;
+}
+
+.field-hint,
+.field-help {
+  color: #94a3b8;
+  font-size: 24rpx;
+}
+
+.field-help {
+  margin-top: 8rpx;
+}
+
+.field-error {
+  margin-top: 8rpx;
+  color: #dc2626;
+  font-size: 24rpx;
+}
+
+.input-error {
+  border-color: #dc2626;
+}

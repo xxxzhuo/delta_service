@@ -17,6 +17,23 @@
 
   const TOKEN_KEY = `repair-mvp-token-${PORTAL_ROLE}`;
   const USER_KEY = `repair-mvp-user-${PORTAL_ROLE}`;
+  const BUSINESS_TIME_ZONE = 'Asia/Shanghai';
+  const BUSINESS_DATE_FORMATTER = new Intl.DateTimeFormat('en-CA', {
+    timeZone: BUSINESS_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const BUSINESS_DATETIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: BUSINESS_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
 
   const state = {
     runtimeConfig: null,
@@ -28,6 +45,15 @@
     selectedRequestId: null,
     workOrders: [],
     selectedWorkOrderId: null,
+    internalUsers: [],
+    notificationMode: null,
+    engineerSchedule: null,
+    scheduleWeekStart: null,
+    scheduleDrag: null,
+    scheduleEngineerQuery: '',
+    juniorEngineerQuery: '',
+    schedulePage: 1,
+    schedulePageSize: 8,
   };
 
   const REQUEST_STATUS_LABELS = {
@@ -61,6 +87,9 @@
     loginForm: document.getElementById('login-form'),
     logoutBtn: document.getElementById('logout-btn'),
     refreshAll: document.getElementById('refresh-all'),
+    notificationModeControl: document.getElementById('notification-mode-control'),
+    notificationModeLabel: document.getElementById('notification-mode-label'),
+    toggleNotificationMode: document.getElementById('toggle-notification-mode'),
     reviewStatusFilter: document.getElementById('review-status-filter'),
     reviewList: document.getElementById('review-list'),
     reviewDetail: document.getElementById('review-detail'),
@@ -74,6 +103,8 @@
     workOrderEngineerFilter: document.getElementById('work-order-engineer-filter'),
     workOrderList: document.getElementById('work-order-list'),
     workOrderDetail: document.getElementById('work-order-detail'),
+    engineerSchedule: document.getElementById('engineer-schedule'),
+    loadEngineerSchedule: document.getElementById('load-engineer-schedule'),
   };
 
   const summaryIds = {
@@ -176,13 +207,76 @@
       .replace(/'/g, '&#39;');
   }
 
+  function formatSectionValue(value) {
+    if (value === null || value === undefined || value === '') {
+      return '未填写';
+    }
+    if (typeof value === 'object') {
+      try {
+        return JSON.stringify(value);
+      } catch (error) {
+        return '未填写';
+      }
+    }
+    return value;
+  }
+
   function formatDateTime(value) {
     if (!value) {
       return '未填写';
     }
-    const normalized = String(value).trim().replace(' ', 'T');
+    const raw = String(value).trim().replace(' ', 'T');
+    const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : `${raw}+08:00`;
     const date = new Date(normalized);
-    return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+    return Number.isNaN(date.getTime()) ? String(value) : BUSINESS_DATETIME_FORMATTER.format(date);
+  }
+
+  function beijingTodayString() {
+    return BUSINESS_DATE_FORMATTER.format(new Date());
+  }
+
+  function parseBusinessDate(value) {
+    const date = new Date(`${value}T00:00:00`);
+    return Number.isNaN(date.getTime()) ? null : date;
+  }
+
+  function formatBusinessDate(date) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
+  function addBusinessDays(date, days) {
+    const next = new Date(date.getTime());
+    next.setDate(next.getDate() + days);
+    return next;
+  }
+
+  function weekStartForBusinessDate(value) {
+    const date = parseBusinessDate(value);
+    if (!date) {
+      return beijingTodayString();
+    }
+    const day = date.getDay();
+    const offset = day === 0 ? -6 : 1 - day;
+    return formatBusinessDate(addBusinessDays(date, offset));
+  }
+
+  function getScheduleWeekStart() {
+    if (!state.scheduleWeekStart) {
+      state.scheduleWeekStart = weekStartForBusinessDate(beijingTodayString());
+    }
+    return state.scheduleWeekStart;
+  }
+
+  function scheduleWeekRange() {
+    const start = parseBusinessDate(getScheduleWeekStart());
+    const safeStart = start || parseBusinessDate(weekStartForBusinessDate(beijingTodayString()));
+    return {
+      dateFrom: formatBusinessDate(safeStart),
+      dateTo: formatBusinessDate(addBusinessDays(safeStart, 6)),
+    };
   }
 
   function renderKeyValueItem(label, value) {
@@ -190,6 +284,227 @@
       <div class="detail-item">
         <strong>${escapeHtml(label)}</strong>
         <div>${escapeHtml(value || '未填写')}</div>
+      </div>
+    `;
+  }
+
+  function formatTaskContent(value) {
+    const raw = String(value || '').trim();
+    if (!raw) {
+      return '<div class="meta">任务：未填写</div>';
+    }
+    const labels = ['任务', '故障确认', '维修方案', '最快响应策略', '最低成本策略', '责任大工策略', '现场动作', '成本核算', '物料清单', '执行要求', '备件/仓库', '候选来源', '人工确认事项', '说明'];
+    let normalized = raw.replace(/\s+/g, ' ');
+    labels.forEach((label) => {
+      normalized = normalized.replace(new RegExp(`\\s*${label}[：:]`, 'g'), `\n${label}:`);
+    });
+    const lines = normalized
+      .split(/\n+/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    return `
+      <div class="task-lines">
+        ${lines.map((line) => {
+          const match = line.match(/^([^：:]{1,16})[：:](.*)$/);
+          if (!match) {
+            return `<div class="task-line">${escapeHtml(line)}</div>`;
+          }
+          return `
+            <div class="task-line">
+              <span class="task-label">${escapeHtml(match[1])}</span>
+              <span class="task-value">${escapeHtml(match[2].trim() || '未填写')}</span>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  }
+
+  function firstBusinessSnapshot(plans) {
+    const plan = (plans || []).find((item) => item.content?.business_snapshot);
+    return plan?.content?.business_snapshot || {};
+  }
+
+  function mergeVehicleSnapshot(vehicleSnapshot, businessSnapshot) {
+    const businessVehicle = businessSnapshot.vehicle || {};
+    const businessCustomer = businessSnapshot.customer || {};
+    return {
+      vehicle: {
+        ...businessVehicle,
+        ...(vehicleSnapshot.vehicle || {}),
+      },
+      customer: {
+        ...businessCustomer,
+        ...(vehicleSnapshot.customer || {}),
+      },
+    };
+  }
+
+  function formatMoney(value) {
+    if (value === null || value === undefined || value === '') {
+      return '未计算';
+    }
+    const number = Number(value);
+    if (!Number.isFinite(number)) {
+      return String(value);
+    }
+    return `${number.toFixed(2)} 元`;
+  }
+
+  function renderPlanCost(plan) {
+    const proposal = plan.content?.delta_proposal || {};
+    const snapshot = plan.content?.business_snapshot || {};
+    const materials = Array.isArray(snapshot.materials) ? snapshot.materials : [];
+    const serviceWarehouse = materials.find((item) => item && item.warehouse)?.warehouse
+      || snapshot.warehouse
+      || snapshot.customer?.warehouse
+      || '未匹配';
+    const dispatchStation = proposal.station || '未匹配';
+    const pricePending = proposal.material_price_status === 'price_pending' || materials.some((item) => item.price_status === 'price_pending');
+    const missing = pricePending
+      ? '物料价格待补，暂不计算成本/报价/毛利'
+      : (proposal.distance_warning || (!proposal.total_cost && proposal.total_cost !== 0 ? '成本待计算' : ''));
+    const costValue = pricePending || proposal.total_cost === undefined || proposal.total_cost === null || proposal.total_cost === ''
+      ? '价格待补'
+      : formatMoney(proposal.total_cost);
+    const revenueValue = pricePending || proposal.total_revenue === undefined || proposal.total_revenue === null || proposal.total_revenue === ''
+      ? '价格待补'
+      : formatMoney(proposal.total_revenue);
+    const profitValue = pricePending || proposal.total_profit === undefined || proposal.total_profit === null || proposal.total_profit === ''
+      ? '价格待补'
+      : formatMoney(proposal.total_profit);
+    const onsiteFeeValue = pricePending || proposal.onsite_service_fee === undefined || proposal.onsite_service_fee === null || proposal.onsite_service_fee === ''
+      ? '价格待补'
+      : formatMoney(proposal.onsite_service_fee);
+    const distanceSurchargeValue = pricePending || proposal.distance_surcharge === undefined || proposal.distance_surcharge === null || proposal.distance_surcharge === ''
+      ? '价格待补'
+      : formatMoney(proposal.distance_surcharge);
+    const travelFeeValue = pricePending || proposal.travel_fee === undefined || proposal.travel_fee === null || proposal.travel_fee === ''
+      ? '价格待补'
+      : formatMoney(proposal.travel_fee);
+    const distanceValue = proposal.distance === undefined || proposal.distance === null || proposal.distance === ''
+      ? '待计算'
+      : `${String(proposal.distance)} km`;
+    return `
+      <div class="plan-cost-grid">
+        ${renderKeyValueItem('预计物料+工时成本', costValue)}
+        ${renderKeyValueItem('预计报价', revenueValue)}
+        ${renderKeyValueItem('预计毛利', profitValue)}
+        ${renderKeyValueItem('矿点参考距离', distanceValue)}
+        ${renderKeyValueItem('上门服务费', onsiteFeeValue)}
+        ${renderKeyValueItem('超距费', distanceSurchargeValue)}
+        ${renderKeyValueItem('距离收费合计', travelFeeValue)}
+        ${renderKeyValueItem('服务仓', serviceWarehouse)}
+        ${renderKeyValueItem('出工站点', dispatchStation)}
+        ${renderKeyValueItem('距离来源', proposal.distance_note || '客户矿点档案，100km 内按上门服务费，超出部分按每 km 加收')}
+        ${missing ? renderKeyValueItem('计算说明', missing) : ''}
+      </div>
+    `;
+  }
+
+  function formatMetric(value, suffix = '') {
+    if (value === null || value === undefined || value === '') {
+      return '待计算';
+    }
+    return `${escapeHtml(String(value))}${suffix}`;
+  }
+
+  function renderPlanListBlock(items) {
+    const rows = Array.isArray(items)
+      ? items.map((item) => String(item || '').trim()).filter(Boolean)
+      : (String(items || '').trim() ? [String(items).trim()] : []);
+    if (!rows.length) {
+      return '<div class="helper">待补充</div>';
+    }
+    return `<ul>${rows.map((item) => `<li>${escapeHtml(item)}</li>`).join('')}</ul>`;
+  }
+
+  function renderPlanParagraphBlock(text, fallbackItems) {
+    const value = String(text || '').trim();
+    if (value) {
+      return `<p>${escapeHtml(value)}</p>`;
+    }
+    const rows = Array.isArray(fallbackItems)
+      ? fallbackItems.map((item) => String(item || '').trim()).filter(Boolean)
+      : [];
+    if (!rows.length) {
+      return '<div class="helper">待补充</div>';
+    }
+    return `<p>${escapeHtml(rows.join('；'))}</p>`;
+  }
+
+  function renderRequiredMaterialsBlock(materials) {
+    const rows = Array.isArray(materials) ? materials : [];
+    if (!rows.length) {
+      return '<div class="helper">未形成自动物料清单</div>';
+    }
+    return `
+      <div class="structured-material-list">
+        ${rows.map((item) => `
+          <div class="structured-material-row">
+            <strong>${escapeHtml(item.name || item.spare_code || '未命名物料')}</strong>
+            <span>编码：${escapeHtml(item.spare_code || item.new_code || '未填写')}</span>
+            <span>数量：${escapeHtml(String(item.quantity || 1))}</span>
+            <span>仓库：${escapeHtml(item.warehouse || '待确认仓库')}</span>
+            <span>价格：${item.price_status === 'price_pending' ? '价格待补' : formatMoney(item.quote_price)}</span>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function renderStructuredPlanContent(plan) {
+    const content = plan.content || {};
+    const engineering = content.proposal_engineering || {};
+    const strategyText = content.cost_strategy_text || engineering.cost_strategy_text || engineering.task_content?.cost_strategy_text || '';
+    const strategyPoints = content.cost_strategy_points
+      || engineering.cost_strategy_points
+      || engineering.task_content?.cost_strategy_points
+      || content.repair_action_points
+      || engineering.repair_action_points
+      || engineering.task_content?.repair_steps;
+    const rawMaterials = content.required_materials || engineering.required_materials || [];
+    const materials = Array.isArray(rawMaterials) ? rawMaterials : [];
+    const engineerCost = content.engineer_cost_breakdown || engineering.engineer_cost_breakdown || {};
+    const materialCost = content.material_cost_breakdown || engineering.material_cost_breakdown || {};
+    const quote = content.quote_breakdown || engineering.quote_breakdown || {};
+    const hasStructured = strategyPoints || materials.length || Object.keys(engineerCost).length || Object.keys(materialCost).length || Object.keys(quote).length;
+    if (!hasStructured) {
+      return formatTaskContent(content.task_content);
+    }
+    const scheduledDate = content.scheduled_date || engineering.dispatch_facts?.scheduled_date || '';
+    const scheduleWindow = content.schedule_window || engineering.dispatch_facts?.schedule_window || '';
+    const scheduleText = [scheduledDate, scheduleWindow].filter(Boolean).join(' ') || content.scheduled_at || '待确认时段';
+    const engineerName = content.assigned_engineer_name || content.engineer_name || engineering.dispatch_facts?.staff || '待分配';
+    const station = engineering.dispatch_facts?.station || content.delta_proposal?.station || '待确认';
+    const serviceWarehouse = engineering.dispatch_facts?.service_warehouse
+      || (content.business_snapshot?.materials || []).find((item) => item && item.warehouse)?.warehouse
+      || content.business_snapshot?.customer?.warehouse
+      || '待确认仓库';
+    return `
+      <div class="structured-plan">
+        <div class="structured-plan-block">
+          <strong>分配大工与时段</strong>
+          <p>大工：${escapeHtml(engineerName)}；时段：${escapeHtml(scheduleText)}；出工站点：${escapeHtml(station)}。</p>
+        </div>
+        <div class="structured-plan-block">
+          <strong>维修方案</strong>
+          ${renderPlanParagraphBlock(strategyText, strategyPoints)}
+        </div>
+        <div class="structured-plan-block">
+          <strong>所需物料</strong>
+          ${renderRequiredMaterialsBlock(materials)}
+          <p class="helper">服务仓：${escapeHtml(serviceWarehouse)}</p>
+        </div>
+        <div class="structured-plan-block">
+          <strong>距离/时间成本</strong>
+          <p>大工到矿距离成本：${escapeHtml(engineerCost.distance_status || '待补充大工到矿距离表')}；大工时间成本：${escapeHtml(engineerCost.time_cost_status || '待补充大工时间成本表')}；暂不进入最终报价。</p>
+          <p>物料/服务仓到矿参考距离：${formatMetric(materialCost.reference_distance_km, ' km')}；上门服务费：${formatMoney(materialCost.onsite_service_fee)}；超距费：${formatMoney(materialCost.distance_surcharge)}；距离收费合计：${formatMoney(materialCost.travel_fee)}；物料到矿时间成本：${escapeHtml(materialCost.time_cost_status || '待补充物料到矿时间成本表')}。</p>
+        </div>
+        <div class="structured-plan-block">
+          <strong>最终报价</strong>
+          <p>物料/安装报价：${formatMoney(quote.material_install_quote)}；上门服务费：${formatMoney(quote.onsite_service_fee)}；超距费：${formatMoney(quote.distance_surcharge)}；最终报价：${formatMoney(quote.total_quote)}；预计毛利：${formatMoney(quote.total_profit)}。</p>
+        </div>
       </div>
     `;
   }
@@ -256,18 +571,211 @@
     `;
   }
 
+  function asArray(value) {
+    return Array.isArray(value) ? value : [];
+  }
+
+  function getProcessingPayload(processingResult) {
+    const result = processingResult?.result || {};
+    const analysis = processingResult?.analysis || result.analysis || {};
+    return {
+      result,
+      analysis,
+      order: processingResult?.order || result.order || {},
+      humanFallback: processingResult?.human_fallback || result.human_fallback || {},
+      waitingSpare: processingResult?.waiting_spare || result.waiting_spare || {},
+    };
+  }
+
+  function renderEvidenceCase(caseItem, label) {
+    const spares = caseItem.spares && typeof caseItem.spares === 'object'
+      ? Object.entries(caseItem.spares).map(([name, item]) => {
+        const detail = item && typeof item === 'object' ? item : {};
+        const code = detail.code || detail.spare_code || '';
+        const quantity = detail.quantity || '';
+        return `${name}${code ? `(${code})` : ''}${quantity ? ` x${quantity}` : ''}`;
+      })
+      : [];
+    const transferability = caseItem.transferability && typeof caseItem.transferability === 'object'
+      ? Object.entries(caseItem.transferability)
+        .filter(([, value]) => value !== undefined && value !== null && value !== '')
+        .map(([key, value]) => `${key}: ${formatSectionValue(value)}`)
+        .join('；')
+      : '';
+    return `
+      <div class="evidence-item">
+        <div class="evidence-item-head">
+          <strong>${escapeHtml(label)}：${escapeHtml(caseItem.request_id || '未记录')}</strong>
+          <span class="tag">${escapeHtml(caseItem.evidence_type || caseItem.relation_type || '证据')}</span>
+        </div>
+        <div class="meta">相似度：${escapeHtml(formatSectionValue(caseItem.similarity ?? '未记录'))} | 车辆：${escapeHtml(caseItem.car_id || '未记录')} | 矿点：${escapeHtml(caseItem.mine_name || '未记录')}</div>
+        <div class="meta">故障描述：${escapeHtml(caseItem.description || '未记录')}</div>
+        <div class="meta">历史方案：${escapeHtml(caseItem.repair_plan || '未记录')}</div>
+        <div class="meta">历史物料：${escapeHtml(spares.length ? spares.join('；') : '无历史物料或未解析')}</div>
+        ${transferability ? `<div class="meta">可迁移性：${escapeHtml(transferability)}</div>` : ''}
+      </div>
+    `;
+  }
+
+  function renderEvidenceCasesSection(evidence) {
+    const groups = [
+      ['supporting_cases', '支持案例'],
+      ['weak_cases', '弱相关案例'],
+      ['conflicting_cases', '冲突/不可用案例'],
+    ];
+    const html = groups.map(([key, label]) => {
+      const cases = asArray(evidence?.[key]);
+      if (!cases.length) return '';
+      return `
+        <details class="evidence-group" ${key === 'supporting_cases' ? 'open' : ''}>
+          <summary>${label}（${cases.length}）</summary>
+          ${cases.map((item) => renderEvidenceCase(item, label)).join('')}
+        </details>
+      `;
+    }).join('');
+    return html ? `<div class="evidence-block"><h4>历史案例证据</h4>${html}</div>` : '';
+  }
+
+  function renderMaterialEvidenceRow(item, index) {
+    const candidates = asArray(item.candidates).slice(0, 8).map((candidate) => `
+      <div class="meta">候选：${escapeHtml(candidate.parts_name || candidate.name || '未命名')} | 编码：${escapeHtml(candidate.parts_code || candidate.code || '无')} | 分数：${escapeHtml(formatSectionValue(candidate.score ?? ''))} | 一料多码：${candidate.material_code_found ? '有' : '缺失'}</div>
+    `).join('');
+    const selected = item.selected_candidate || {};
+    const llmReview = item.llm_candidate_review || {};
+    const isRelevanceRow = !item.selected_candidate && !item.candidates && (item.decision || item.confidence !== undefined);
+    if (isRelevanceRow) {
+      return `
+        <div class="evidence-item">
+          <div class="evidence-item-head">
+            <strong>历史物料相关性 ${index + 1}：${escapeHtml(item.history_name || item.name || '未记录')}</strong>
+            <span class="tag">${escapeHtml(item.decision || '待确认')}</span>
+          </div>
+          <div class="meta">历史编码：${escapeHtml(item.history_code || '未记录')} | 来源案例：${escapeHtml(item.source_case_id || item.request_id || '未记录')} | 置信度：${escapeHtml(formatSectionValue(item.confidence ?? ''))}</div>
+          <div class="meta">原因：${escapeHtml(item.reason || '未记录')}</div>
+        </div>
+      `;
+    }
+    return `
+      <div class="evidence-item">
+        <div class="evidence-item-head">
+          <strong>物料证据 ${index + 1}：${escapeHtml(item.history_name || item.name || '未记录')}</strong>
+          <span class="tag">${escapeHtml(item.status || item.decision || '待确认')}</span>
+        </div>
+        <div class="meta">历史编码：${escapeHtml(item.history_code || '未记录')} | 来源案例：${escapeHtml(item.source_case_id || item.request_id || '未记录')}</div>
+        <div class="meta">匹配结果：${escapeHtml(selected.parts_name || selected.name || '未命中')} | 编码：${escapeHtml(selected.parts_code || selected.code || '未命中')}</div>
+        <div class="meta">原因：${escapeHtml(item.reason || llmReview.reason || '未记录')}</div>
+        ${candidates || '<div class="helper">无候选物料明细</div>'}
+      </div>
+    `;
+  }
+
+  function collectMaterialEvidence(payload) {
+    const sources = [
+      payload.analysis?.spare_match_review,
+      payload.analysis?.material_match_review,
+      payload.analysis?.material_relevance_rows,
+      payload.result?.analysis?.spare_match_review,
+      payload.result?.analysis?.material_match_review,
+      payload.result?.analysis?.material_relevance_rows,
+      payload.humanFallback?.spare_match_review,
+      payload.humanFallback?.material_relevance_rows,
+      payload.humanFallback?.material_match_review,
+      payload.waitingSpare?.spare_match_review,
+      payload.waitingSpare?.material_relevance_rows,
+      payload.waitingSpare?.material_match_review,
+    ];
+    return sources.flatMap((value) => asArray(value)).filter((item) => item && typeof item === 'object');
+  }
+
+  function renderMaterialEvidenceSection(payload) {
+    const materialEvidence = collectMaterialEvidence(payload);
+    const planMaterials = asArray(payload.businessSnapshot?.materials || payload.content?.business_snapshot?.materials);
+    const requiredSpares = payload.analysis?.spare_required && typeof payload.analysis.spare_required === 'object'
+      ? Object.entries(payload.analysis.spare_required)
+      : [];
+    const orderSpares = payload.order?.spare_required && typeof payload.order.spare_required === 'object'
+      ? Object.entries(payload.order.spare_required)
+      : [];
+    const materialRows = materialEvidence.map(renderMaterialEvidenceRow).join('');
+    const selectedRows = planMaterials.map((item) => `
+      <div class="meta">最终候选物料：${escapeHtml(item.name || item.code || '未命名')} | 编码：${escapeHtml(item.code || '无编码')} | 数量：${escapeHtml(formatSectionValue(item.quantity || 1))} | 价格：${escapeHtml(item.price_status === 'price_pending' ? '待补' : formatMoney(item.total_price || 0))} | 一料多码：${item.code_map_missing ? '待复核' : '已确认/不需要'}</div>
+    `).join('');
+    const requiredRows = requiredSpares.map(([key, item]) => {
+      const detail = item && typeof item === 'object' ? item : {};
+      const pricing = detail.pricing_info || {};
+      const priceText = detail.price_missing || pricing.price_missing ? '待补' : formatMoney(pricing.total_price || 0);
+      return `<div class="meta">选中候选物料：${escapeHtml(detail.name || key)} | 编码：${escapeHtml(detail.new_code || key)} | 数量：${escapeHtml(formatSectionValue(detail.quantity || 1))} | 价格：${escapeHtml(priceText)} | 一料多码：${detail.code_map_missing ? '待复核' : '已确认/不需要'}</div>`;
+    }).join('');
+    const orderRows = orderSpares.map(([key, item]) => {
+      const detail = item && typeof item === 'object' ? item : {};
+      return `<div class="meta">最终备件：${escapeHtml(detail.name || key)} | 编码：${escapeHtml(detail.new_code || detail.spare_code || detail.code || key)} | 数量：${escapeHtml(formatSectionValue(detail.quantity || 1))} | 仓库：${escapeHtml(detail.warehouse || '待确认')}</div>`;
+    }).join('');
+    if (!materialRows && !orderRows && !selectedRows && !requiredRows) {
+      return '<div class="evidence-block"><h4>物料匹配证据</h4><div class="helper">本次没有自动确认的物料，也没有返回可展示的物料候选证据。</div></div>';
+    }
+    return `<div class="evidence-block"><h4>物料匹配证据</h4>${selectedRows}${requiredRows}${orderRows}${materialRows}</div>`;
+  }
+
+  function renderProposalEvidenceSection(payload) {
+    const proposals = payload.analysis?.proposals || {};
+    const rows = Object.entries(proposals)
+      .filter(([, proposal]) => proposal && typeof proposal === 'object')
+      .map(([key, proposal]) => `
+        <div class="meta">候选来源：${escapeHtml(key)} | 大工：${escapeHtml(proposal.staff || '未分配')} | 日期：${escapeHtml(proposal.scheduled_date || '未记录')} | 距离：${escapeHtml(formatSectionValue(proposal.distance ?? '未记录'))} | 成本：${escapeHtml(formatSectionValue(proposal.total_cost ?? '未记录'))} | 响应天数：${escapeHtml(formatSectionValue(proposal.response_days ?? '未记录'))}</div>
+      `).join('');
+    return rows ? `<div class="evidence-block"><h4>派工候选证据</h4>${rows}</div>` : '';
+  }
+
+  function renderProcessingEvidence(processingResult) {
+    if (!processingResult) return '';
+    const payload = getProcessingPayload(processingResult);
+    const evidence = payload.analysis?.llm_trace?.steps?.evidence_interpretation
+      || payload.analysis?.history_evidence
+      || payload.result?.analysis?.history_evidence
+      || {};
+    const content = [
+      renderEvidenceCasesSection(evidence),
+      renderMaterialEvidenceSection(payload),
+      renderProposalEvidenceSection(payload),
+    ].filter(Boolean).join('');
+    if (!content) return '';
+    return `
+      <div class="processing-evidence hidden" data-processing-evidence>
+        <div class="event-card">
+          <strong>匹配证据明细</strong>
+          <div class="meta">用于复核系统为什么推荐当前故障、物料和派工方案。</div>
+          ${content}
+        </div>
+      </div>
+    `;
+  }
+
   function renderProcessingViewSection(processingView, processingResult) {
     if (!processingView) {
       return '<div class="helper">暂无处理器结果</div>';
     }
-    const sections = (processingView.sections || []).map((section) => {
+    const evidenceHtml = renderProcessingEvidence(processingResult);
+    const evidenceButton = evidenceHtml
+      ? '<button type="button" class="secondary" data-processing-action="toggle_evidence">显示匹配证据</button>'
+      : '';
+    const evidenceSectionTypes = new Set([
+      'material_match_review',
+      'material_relevance',
+      'history_evidence_summary',
+      'similar_cases',
+      'open_stage_trace',
+      'quality_warnings',
+    ]);
+    const sections = (processingView.sections || [])
+      .filter((section) => !evidenceSectionTypes.has(section.type))
+      .map((section) => {
       const itemsHtml = section.type === 'material_match_review'
         ? (section.items || []).map(renderMaterialMatchReviewItem).join('')
         : (section.items || []).map((item) => {
           if ('label' in item || 'value' in item) {
-            return `<div class="meta">${escapeHtml(item.label || '')}：${escapeHtml(item.value || '未填写')}</div>`;
+            return `<div class="meta">${escapeHtml(item.label || '')}：${escapeHtml(formatSectionValue(item.value))}</div>`;
           }
-          return `<div class="meta">${Object.entries(item).map(([key, value]) => `${escapeHtml(key)}：${escapeHtml(value)}`).join(' | ')}</div>`;
+          return `<div class="meta">${Object.entries(item).map(([key, value]) => `${escapeHtml(key)}：${escapeHtml(formatSectionValue(value))}`).join(' | ')}</div>`;
         }).join('');
       return `
         <div class="event-card">
@@ -276,9 +784,21 @@
         </div>
       `;
     }).join('');
-    const actions = (processingView.actions || []).map((action) => `
+    const seenActions = new Set();
+    const actions = (processingView.actions || []).filter((action) => {
+      const code = String(action.code || '');
+      const label = String(action.label || '');
+      if (code === 'toggle_evidence' || code === 'show_match_evidence' || label.includes('匹配证据')) {
+        return false;
+      }
+      if (seenActions.has(code)) {
+        return false;
+      }
+      seenActions.add(code);
+      return true;
+    }).map((action) => `
       <button type="button" class="secondary" data-processing-action="${escapeHtml(action.code)}">${escapeHtml(action.label || action.code)}</button>
-    `).join('');
+    `).join('') + evidenceButton;
     const rawJson = processingResult && processingView.raw_available
       ? `<details><summary>原始处理结果</summary><pre>${escapeHtml(JSON.stringify(processingResult.result || processingResult, null, 2))}</pre></details>`
       : '';
@@ -291,6 +811,7 @@
         <div class="inline-actions">${actions}</div>
       </div>
       ${sections}
+      ${evidenceHtml}
       ${rawJson}
     `;
   }
@@ -299,6 +820,15 @@
     container.querySelectorAll('[data-processing-action]').forEach((button) => {
       button.addEventListener('click', async () => {
         const action = button.dataset.processingAction;
+        if (action === 'toggle_evidence') {
+          const evidence = container.querySelector('[data-processing-evidence]');
+          if (!evidence) {
+            return;
+          }
+          const isHidden = evidence.classList.toggle('hidden');
+          button.textContent = isHidden ? '显示匹配证据' : '隐藏匹配证据';
+          return;
+        }
         if (action === 'manual_reprocess') {
           await fetchJson(`/api/ops/requests/${requestId}/reprocess`, {
             method: 'POST',
@@ -364,6 +894,10 @@
     els.opsShell.classList.toggle('hidden', !isLoggedIn);
     els.refreshAll.classList.toggle('hidden', !isLoggedIn);
     els.logoutBtn.classList.toggle('hidden', !isLoggedIn);
+    els.notificationModeControl?.classList.toggle('hidden', !(isLoggedIn && PORTAL_ROLE === 'admin'));
+    document.querySelectorAll('[data-tab="engineer-schedule"], #tab-engineer-schedule').forEach((element) => {
+      element.classList.toggle('hidden', !(isLoggedIn && PORTAL_ROLE === 'admin'));
+    });
   }
 
   function renderStatusOptions(selectElement, items, includeAll) {
@@ -379,7 +913,7 @@
   }
 
   function getInternalUsersByRole(role) {
-    return (state.runtimeConfig?.internalUsers || []).filter((item) => {
+    return (state.internalUsers || []).filter((item) => {
       const roles = item.roles || [];
       return roles.includes(role);
     });
@@ -399,20 +933,40 @@
     return options.join('');
   }
 
-  function buildHourlyWindowOptions(selectedWindow = '') {
+  function buildWindowOptions(selectedWindow = '') {
+    const normalized = normalizeScheduleWindow(selectedWindow);
     const options = ['<option value="">请选择时间窗</option>'];
-    for (let hour = 0; hour < 24; hour += 1) {
-      const start = String(hour).padStart(2, '0');
-      const end = String((hour + 1) % 24).padStart(2, '0');
-      const value = `${start}:00-${end}:00`;
-      const selected = value === selectedWindow ? 'selected' : '';
+    ['上午', '下午', '晚上'].forEach((value) => {
+      const selected = value === normalized ? 'selected' : '';
       options.push(`<option value="${value}" ${selected}>${value}</option>`);
-    }
+    });
     return options.join('');
+  }
+
+  function normalizeScheduleWindow(value = '') {
+    const trimmed = String(value || '').trim();
+    if (['上午', '下午', '晚上'].includes(trimmed)) {
+      return trimmed;
+    }
+    const hourMatch = trimmed.match(/^(\d{1,2}):/);
+    if (!hourMatch) {
+      return '';
+    }
+    const hour = Number(hourMatch[1]);
+    if (Number.isNaN(hour)) {
+      return '';
+    }
+    if (hour < 12) return '上午';
+    if (hour < 18) return '下午';
+    return '晚上';
   }
 
   function parseScheduledSlot(rawValue = '') {
     const trimmed = String(rawValue || '').trim();
+    const broadMatch = trimmed.match(/^(\d{4}-\d{2}-\d{2})\s+(上午|下午|晚上)$/);
+    if (broadMatch) {
+      return { date: broadMatch[1], window: broadMatch[2] };
+    }
     const match = trimmed.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2})/);
     if (!match) {
       return { date: '', window: '' };
@@ -421,11 +975,9 @@
     if (Number.isNaN(hour) || hour < 0 || hour > 23) {
       return { date: match[1], window: '' };
     }
-    const start = String(hour).padStart(2, '0');
-    const end = String((hour + 1) % 24).padStart(2, '0');
     return {
       date: match[1],
-      window: `${start}:00-${end}:00`,
+      window: normalizeScheduleWindow(`${hour}:00`),
     };
   }
 
@@ -509,6 +1061,14 @@
       showMessage('当前门户与登录身份不一致，请重新登录。');
       return;
     }
+    try {
+      await loadInternalUsers();
+    } catch (error) {
+      clearIdentity();
+      renderLoginState(false);
+      showMessage('登录已失效，请重新登录。');
+      return;
+    }
     renderLoginState(true);
     await refreshAll();
   }
@@ -524,6 +1084,58 @@
     renderStatusOptions(els.workOrderStatusFilter, state.runtimeConfig.workOrderStatuses, true);
   }
 
+  async function loadInternalUsers() {
+    if (PORTAL_ROLE !== 'admin') {
+      state.internalUsers = [];
+      return;
+    }
+    state.internalUsers = await fetchJson('/api/auth/internal-users');
+  }
+
+  async function loadNotificationMode() {
+    if (PORTAL_ROLE !== 'admin' || !els.notificationModeControl) {
+      return;
+    }
+    state.notificationMode = await fetchJson('/api/ops/notification-mode');
+    renderNotificationMode();
+  }
+
+  function renderNotificationMode() {
+    if (PORTAL_ROLE !== 'admin' || !els.notificationModeControl) {
+      return;
+    }
+    const mode = state.notificationMode?.mode || 'internal_test';
+    const receivers = state.notificationMode?.internal_test_receivers || [];
+    els.notificationModeControl.classList.toggle('hidden', false);
+    els.notificationModeControl.classList.toggle('mode-control-test', mode === 'internal_test');
+    els.notificationModeControl.classList.toggle('mode-control-public', mode === 'public');
+    els.notificationModeLabel.textContent = mode === 'internal_test'
+      ? `通知模式：内测（发送给 ${receivers.join('、')}）`
+      : '通知模式：公测（发送给管理员和对应大工）';
+    if (els.toggleNotificationMode) {
+      els.toggleNotificationMode.textContent = mode === 'internal_test' ? '切到公测' : '切到内测';
+    }
+  }
+
+  async function toggleNotificationMode() {
+    if (PORTAL_ROLE !== 'admin') {
+      return;
+    }
+    const current = state.notificationMode?.mode || 'internal_test';
+    const next = current === 'internal_test' ? 'public' : 'internal_test';
+    const label = next === 'internal_test'
+      ? '内测模式：所有企业微信通知都会发给 13554763921、13828712060。'
+      : '公测模式：企业微信通知会发给对应管理员和大工。';
+    if (!window.confirm(`确认切换到${label}`)) {
+      return;
+    }
+    state.notificationMode = await fetchJson('/api/ops/notification-mode', {
+      method: 'POST',
+      body: JSON.stringify({ mode: next }),
+    });
+    renderNotificationMode();
+  }
+
   function bindEvents() {
     document.querySelectorAll('.tab').forEach((button) => {
       button.addEventListener('click', () => setActiveTab(button.dataset.tab));
@@ -531,9 +1143,11 @@
     els.loginForm.addEventListener('submit', onLoginSubmit);
     els.logoutBtn.addEventListener('click', onLogout);
     els.refreshAll.addEventListener('click', () => refreshAll().catch((error) => showMessage(error.message)));
+    els.toggleNotificationMode?.addEventListener('click', () => toggleNotificationMode().catch((error) => showMessage(error.message)));
     document.getElementById('load-reviews').addEventListener('click', () => loadReviews().catch((error) => showMessage(error.message)));
     document.getElementById('load-requests').addEventListener('click', () => loadRequests().catch((error) => showMessage(error.message)));
     document.getElementById('load-work-orders').addEventListener('click', () => loadWorkOrders().catch((error) => showMessage(error.message)));
+    els.loadEngineerSchedule?.addEventListener('click', () => loadEngineerSchedule().catch((error) => showMessage(error.message)));
     els.closeRequestDetail?.addEventListener('click', closeRequestDetailModal);
     els.requestDetailModal?.addEventListener('click', (event) => {
       if (event.target === els.requestDetailModal) {
@@ -573,6 +1187,7 @@
         throw new Error('当前账号不能访问此门户');
       }
       persistIdentity(data);
+      await loadInternalUsers();
       renderLoginState(true);
       await refreshAll();
     } catch (error) {
@@ -587,7 +1202,7 @@
   }
 
   async function refreshAll() {
-    await Promise.all([loadSummary(), loadReviews(), loadRequests(), loadWorkOrders()]);
+    await Promise.all([loadNotificationMode(), loadSummary(), loadReviews(), loadRequests(), loadWorkOrders(), loadEngineerSchedule()]);
   }
 
   async function loadSummary() {
@@ -595,6 +1210,631 @@
     Object.entries(summaryIds).forEach(([key, element]) => {
       element.textContent = data[key] || 0;
     });
+  }
+
+  async function loadEngineerSchedule() {
+    if (!els.engineerSchedule || PORTAL_ROLE !== 'admin') {
+      return;
+    }
+    const range = scheduleWeekRange();
+    const params = new URLSearchParams();
+    params.set('date_from', range.dateFrom);
+    params.set('date_to', range.dateTo);
+    state.engineerSchedule = await fetchJson(`/api/ops/engineers/schedule?${params.toString()}`);
+    renderEngineerScheduleByEngineer();
+  }
+
+  function renderEngineerSchedule() {
+    const data = state.engineerSchedule;
+    if (!els.engineerSchedule || !data) {
+      return;
+    }
+    const engineers = data.engineers || [];
+    const dates = data.dates || [];
+    const windows = data.windows || [];
+    const cells = data.cells || {};
+    if (!engineers.length) {
+      els.engineerSchedule.innerHTML = '<div class="empty-state">暂无大工名单</div>';
+      return;
+    }
+    const headerCells = dates.map((day) => {
+      const parts = formatScheduleDayParts(day);
+      return `<th><span class="schedule-weekday">${escapeHtml(parts.weekday)}</span><small>${escapeHtml(parts.dateLabel)}</small></th>`;
+    }).join('');
+    const rows = windows.map((windowName) => {
+      const dateCells = dates.map((day) => {
+        const cards = engineers.flatMap((engineer) => {
+          const cell = cells?.[engineer.userid]?.[day]?.[windowName] || { count: 0, work_orders: [] };
+          return (cell.work_orders || []).map((item) => ({ ...item, engineer }));
+        });
+        const cardsHtml = cards.map((item) => {
+          const pending = (item.pending_adjustments || []).length > 0;
+          const priority = schedulePriority(item.status);
+          const adjustable = isScheduleAdjustable(item.status);
+          return `
+          <button type="button" draggable="${adjustable ? 'true' : 'false'}" class="schedule-card ${scheduleStatusClass(item.status)} ${pending ? 'schedule-pending' : ''} ${adjustable ? '' : 'schedule-locked'}" data-work-order-id="${item.id}" data-work-order-status="${escapeHtml(item.status || '')}" data-engineer-userid="${escapeHtml(item.engineer.userid)}" data-engineer-name="${escapeHtml(item.engineer.name)}" aria-label="调整 ${escapeHtml(item.work_order_no)} 排班">
+            <span class="schedule-card-title">${escapeHtml(item.work_order_no)}</span>
+            <span class="schedule-card-text">${escapeHtml(item.customer_name || '未填写客户')}</span>
+            <span class="schedule-card-text">${escapeHtml(item.location || '未填写地点')}</span>
+            <span class="schedule-card-footer">
+              <span class="priority-pill ${priority.className}"><i></i>${escapeHtml(priority.label)}</span>
+              <span class="schedule-card-engineer">${escapeHtml(item.engineer.name)}</span>
+            </span>
+            ${pending ? '<span class="schedule-card-badge">待确认</span>' : ''}
+          </button>
+        `;
+        }).join('');
+        return `
+          <td class="content-cell ${cards.length ? 'busy' : 'free'}" data-schedule-date="${escapeHtml(day)}" data-schedule-window="${escapeHtml(windowName)}">
+            ${cardsHtml || '<div class="empty-placeholder">空</div>'}
+          </td>
+        `;
+      }).join('');
+      return `
+        <tr>
+          <th class="period-cell">${escapeHtml(windowName)}</th>
+          ${dateCells}
+        </tr>
+      `;
+    }).join('');
+    els.engineerSchedule.innerHTML = `
+      <div class="schedule-container">
+        <div class="schedule-header">
+          <div class="title-section">
+            <h2><span class="schedule-title-icon" aria-hidden="true"></span>总排班表</h2>
+            <p>上午 / 下午 / 晚上拖拽调整时间安排 · ${escapeHtml(data.date_from)} 至 ${escapeHtml(data.date_to)} · ${engineers.length} 位大工</p>
+          </div>
+          <div class="schedule-legend">
+            <span><i class="legend-dot priority-high"></i>高优先级</span>
+            <span><i class="legend-dot priority-medium"></i>中优先级</span>
+            <span><i class="legend-dot priority-low"></i>低优先级</span>
+          </div>
+        </div>
+        <div class="schedule-week-controls" aria-label="排班周切换">
+          <button type="button" class="secondary-btn" data-schedule-week="prev">上一周</button>
+          <button type="button" class="secondary-btn" data-schedule-week="current">本周</button>
+          <button type="button" class="secondary-btn" data-schedule-week="next">下一周</button>
+          <label>
+            选择日期
+            <input type="date" data-schedule-week-date value="${escapeHtml(data.date_from)}" />
+          </label>
+        </div>
+        <div class="schedule-scroll">
+        <table class="schedule-table timetable">
+          <thead>
+            <tr><th><span>时段 /</span><span>星期</span></th>${headerCells}</tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+        </div>
+        ${renderPendingScheduleAdjustments(data.pending_adjustments || [])}
+      </div>
+    `;
+    bindScheduleWeekControls();
+    els.engineerSchedule.querySelectorAll('[data-work-order-id]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        setActiveTab('work-orders');
+        await selectWorkOrder(Number(button.dataset.workOrderId));
+      });
+      button.addEventListener('dragstart', (event) => {
+        if (!isScheduleAdjustable(button.dataset.workOrderStatus)) {
+          event.preventDefault();
+          showMessage('\u5df2\u5b8c\u6210\u6216\u5df2\u53d6\u6d88\u7684\u5de5\u5355\u4e0d\u80fd\u8c03\u6574\u6392\u73ed');
+          return;
+        }
+        state.scheduleDrag = {
+          workOrderId: Number(button.dataset.workOrderId),
+          engineerUserId: button.dataset.engineerUserid || '',
+          engineerName: button.dataset.engineerName || '',
+        };
+        event.dataTransfer.effectAllowed = 'move';
+      });
+      button.addEventListener('dragend', () => {
+        state.scheduleDrag = null;
+      });
+    });
+    els.engineerSchedule.querySelectorAll('[data-schedule-date]').forEach((cell) => {
+      cell.addEventListener('dragover', (event) => {
+        if (!state.scheduleDrag) return;
+        event.preventDefault();
+        cell.classList.add('drag-over');
+      });
+      cell.addEventListener('dragleave', () => cell.classList.remove('drag-over'));
+      cell.addEventListener('drop', async (event) => {
+        event.preventDefault();
+        cell.classList.remove('drag-over');
+        if (!state.scheduleDrag) return;
+        await submitAdminScheduleDrop(cell.dataset.scheduleDate, cell.dataset.scheduleWindow);
+      });
+    });
+    bindScheduleRequestActions();
+  }
+
+  function renderJuniorEngineerList(juniorEngineers) {
+    const rows = Array.isArray(juniorEngineers) ? juniorEngineers : [];
+    const query = String(state.juniorEngineerQuery || '').trim().toLowerCase();
+    const filteredRows = query
+      ? rows.filter((engineer) => {
+        const haystack = `${engineer.name || ''} ${engineer.userid || ''}`.toLowerCase();
+        return haystack.includes(query);
+      })
+      : rows;
+    const listHtml = filteredRows.length
+      ? filteredRows.map((engineer) => `
+        <div class="junior-engineer-row">
+          <div>
+            <strong>${escapeHtml(engineer.name || engineer.userid || '未命名中工')}</strong>
+            <small>${escapeHtml(engineer.userid || '未绑定 userid')}</small>
+          </div>
+          <span>${escapeHtml(engineer.status || 'active')}</span>
+          <span>${escapeHtml(engineer.source || 'unknown')}</span>
+        </div>
+      `).join('')
+      : '<div class="empty-state">暂无中工名单</div>';
+    return `
+      <div class="junior-engineer-panel">
+        <div class="junior-engineer-header">
+          <div>
+            <h3>中工名单</h3>
+            <p>仅展示名单，不参与排班、拖拽、派工或报价。</p>
+          </div>
+          <label>
+            中工搜索
+            <input type="search" data-junior-engineer-search placeholder="输入中工姓名或账号" value="${escapeHtml(state.juniorEngineerQuery || '')}" />
+          </label>
+        </div>
+        <div class="junior-engineer-list">${listHtml}</div>
+      </div>
+    `;
+  }
+
+  function renderEngineerScheduleByEngineer() {
+    const data = state.engineerSchedule;
+    if (!els.engineerSchedule || !data) {
+      return;
+    }
+    const engineers = data.engineers || [];
+    const juniorEngineers = data.junior_engineers || [];
+    const dates = data.dates || [];
+    const windows = data.windows || [];
+    const cells = data.cells || {};
+    if (!engineers.length && !juniorEngineers.length) {
+      els.engineerSchedule.innerHTML = '<div class="empty-state">暂无大工/中工名单</div>';
+      return;
+    }
+    const query = String(state.scheduleEngineerQuery || '').trim().toLowerCase();
+    const filteredEngineers = query
+      ? engineers.filter((engineer) => {
+        const haystack = `${engineer.name || ''} ${engineer.userid || ''}`.toLowerCase();
+        return haystack.includes(query);
+      })
+      : engineers;
+    const pageSize = Math.max(1, Number(state.schedulePageSize) || 8);
+    const totalPages = Math.max(1, Math.ceil(filteredEngineers.length / pageSize));
+    state.schedulePage = Math.min(Math.max(1, Number(state.schedulePage) || 1), totalPages);
+    const pageStart = (state.schedulePage - 1) * pageSize;
+    const visibleEngineers = filteredEngineers.slice(pageStart, pageStart + pageSize);
+
+    const headerCells = dates.map((day) => {
+      const parts = formatScheduleDayParts(day);
+      return `<th><span class="schedule-weekday">${escapeHtml(parts.weekday)}</span><small>${escapeHtml(parts.dateLabel)}</small></th>`;
+    }).join('');
+
+    const renderCard = (item, engineer) => {
+      const pending = (item.pending_adjustments || []).length > 0;
+      const priority = schedulePriority(item.status);
+      const adjustable = isScheduleAdjustable(item.status);
+      return `
+        <button type="button" draggable="${adjustable ? 'true' : 'false'}" class="schedule-card ${scheduleStatusClass(item.status)} ${pending ? 'schedule-pending' : ''} ${adjustable ? '' : 'schedule-locked'}" data-work-order-id="${item.id}" data-work-order-status="${escapeHtml(item.status || '')}" data-engineer-userid="${escapeHtml(engineer.userid)}" data-engineer-name="${escapeHtml(engineer.name)}" aria-label="调整 ${escapeHtml(item.work_order_no)} 排班">
+          <span class="schedule-card-title">${escapeHtml(item.work_order_no)}</span>
+          <span class="schedule-card-text">${escapeHtml(item.customer_name || '未填写客户')}</span>
+          <span class="schedule-card-text">${escapeHtml(item.location || '未填写地点')}</span>
+          <span class="schedule-card-footer">
+            <span class="priority-pill ${priority.className}"><i></i>${escapeHtml(priority.label)}</span>
+            <span class="schedule-card-engineer">${escapeHtml(engineer.name || engineer.userid)}</span>
+          </span>
+          ${pending ? '<span class="schedule-card-badge">待确认</span>' : ''}
+        </button>
+      `;
+    };
+
+    const rows = visibleEngineers.map((engineer) => {
+      const dateCells = dates.map((day) => {
+        const lanes = windows.map((windowName) => {
+          const cell = cells?.[engineer.userid]?.[day]?.[windowName] || { count: 0, work_orders: [] };
+          const cards = cell.work_orders || [];
+          const cardsHtml = cards.map((item) => renderCard(item, engineer)).join('');
+          return `
+            <div class="schedule-window-lane ${cards.length ? 'busy' : 'free'}" data-schedule-date="${escapeHtml(day)}" data-schedule-window="${escapeHtml(windowName)}" data-target-engineer-userid="${escapeHtml(engineer.userid || '')}" data-target-engineer-name="${escapeHtml(engineer.name || '')}">
+              <div class="schedule-window-label">${escapeHtml(windowName)}</div>
+              <div class="schedule-window-content">${cardsHtml || '<div class="empty-placeholder">空</div>'}</div>
+            </div>
+          `;
+        }).join('');
+        return `<td class="content-cell engineer-day-cell">${lanes}</td>`;
+      }).join('');
+      return `
+        <tr>
+          <th class="period-cell engineer-cell">
+            <span class="engineer-name-main">${escapeHtml(engineer.name || engineer.userid)}</span>
+            <small>${escapeHtml(engineer.userid || '')}</small>
+          </th>
+          ${dateCells}
+        </tr>
+      `;
+    }).join('') || `
+      <tr>
+        <td class="empty-state schedule-empty-row" colspan="${dates.length + 1}">未找到匹配的大工</td>
+      </tr>
+    `;
+
+    els.engineerSchedule.innerHTML = `
+      <div class="schedule-container">
+        <div class="schedule-header">
+          <div class="title-section">
+            <h2><span class="schedule-title-icon" aria-hidden="true"></span>按大工查看排班</h2>
+            <p>每行对应一位大工，单元格内按上午 / 下午 / 晚上查看与拖拽调整 · ${escapeHtml(data.date_from)} 至 ${escapeHtml(data.date_to)} · ${engineers.length} 位大工</p>
+          </div>
+          <div class="schedule-legend">
+            <span><i class="legend-dot priority-high"></i>高优先级</span>
+            <span><i class="legend-dot priority-medium"></i>中优先级</span>
+            <span><i class="legend-dot priority-low"></i>低优先级</span>
+          </div>
+        </div>
+        <div class="schedule-week-controls" aria-label="排班周切换">
+          <button type="button" class="secondary-btn" data-schedule-week="prev">上一周</button>
+          <button type="button" class="secondary-btn" data-schedule-week="current">本周</button>
+          <button type="button" class="secondary-btn" data-schedule-week="next">下一周</button>
+          <label>
+            选择日期
+            <input type="date" data-schedule-week-date value="${escapeHtml(data.date_from)}" />
+          </label>
+        </div>
+        <div class="schedule-filter-controls" aria-label="大工筛选和分页">
+          <label>
+            大工搜索
+            <input type="search" data-schedule-engineer-search placeholder="输入大工姓名或账号" value="${escapeHtml(state.scheduleEngineerQuery || '')}" />
+          </label>
+          <label>
+            每页
+            <select data-schedule-page-size>
+              ${[5, 8, 12, 20].map((size) => `<option value="${size}" ${size === pageSize ? 'selected' : ''}>${size} 人</option>`).join('')}
+            </select>
+          </label>
+          <div class="schedule-pagination">
+            <button type="button" class="secondary-btn" data-schedule-page="prev" ${state.schedulePage <= 1 ? 'disabled' : ''}>上一页</button>
+            <span>${state.schedulePage} / ${totalPages} 页 · ${filteredEngineers.length} / ${engineers.length} 人</span>
+            <button type="button" class="secondary-btn" data-schedule-page="next" ${state.schedulePage >= totalPages ? 'disabled' : ''}>下一页</button>
+          </div>
+        </div>
+        <div class="schedule-scroll">
+          <table class="schedule-table timetable engineer-schedule-table">
+            <thead>
+              <tr><th><span>大工 /</span><span>星期</span></th>${headerCells}</tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+        ${renderJuniorEngineerList(juniorEngineers)}
+        ${renderPendingScheduleAdjustments(data.pending_adjustments || [])}
+      </div>
+    `;
+
+    bindScheduleWeekControls();
+    bindScheduleEngineerControls(totalPages);
+    els.engineerSchedule.querySelectorAll('[data-work-order-id]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        setActiveTab('work-orders');
+        await selectWorkOrder(Number(button.dataset.workOrderId));
+      });
+      button.addEventListener('dragstart', (event) => {
+        if (!isScheduleAdjustable(button.dataset.workOrderStatus)) {
+          event.preventDefault();
+          showMessage('已完成或已取消的工单不能调整排班');
+          return;
+        }
+        state.scheduleDrag = {
+          workOrderId: Number(button.dataset.workOrderId),
+          engineerUserId: button.dataset.engineerUserid || '',
+          engineerName: button.dataset.engineerName || '',
+        };
+        event.dataTransfer.effectAllowed = 'move';
+      });
+      button.addEventListener('dragend', () => {
+        state.scheduleDrag = null;
+      });
+    });
+    els.engineerSchedule.querySelectorAll('[data-schedule-date]').forEach((cell) => {
+      cell.addEventListener('dragover', (event) => {
+        if (!state.scheduleDrag) return;
+        event.preventDefault();
+        cell.classList.add('drag-over');
+      });
+      cell.addEventListener('dragleave', () => cell.classList.remove('drag-over'));
+      cell.addEventListener('drop', async (event) => {
+        event.preventDefault();
+        cell.classList.remove('drag-over');
+        if (!state.scheduleDrag) return;
+        await submitAdminScheduleDropForEngineer(
+          cell.dataset.scheduleDate,
+          cell.dataset.scheduleWindow,
+          {
+            userid: cell.dataset.targetEngineerUserid || '',
+            name: cell.dataset.targetEngineerName || '',
+          },
+        );
+      });
+    });
+    bindScheduleRequestActions();
+  }
+
+  async function submitAdminScheduleDropForEngineer(scheduledDate, scheduleWindow, targetEngineer) {
+    const drag = state.scheduleDrag;
+    if (!drag || !scheduledDate || !scheduleWindow) {
+      return;
+    }
+    const target = targetEngineer || {};
+    const adjustment = await openAdminScheduleConfirm(
+      {
+        ...drag,
+        engineerUserId: target.userid || drag.engineerUserId,
+        engineerName: target.name || drag.engineerName,
+      },
+      scheduledDate,
+      scheduleWindow,
+    );
+    if (!adjustment) {
+      return;
+    }
+    const reason = '管理台按大工排班表拖动调整';
+    await fetchJson('/api/ops/schedule/adjustments', {
+      method: 'POST',
+      body: JSON.stringify({
+        work_order_id: drag.workOrderId,
+        target_engineer_userid: adjustment.targetEngineerUserId,
+        target_engineer_name: adjustment.targetEngineerName,
+        scheduled_date: scheduledDate,
+        schedule_window: scheduleWindow,
+        reason: adjustment.reason || reason,
+      }),
+    });
+    showMessage('排班已调整');
+    await Promise.all([loadEngineerSchedule(), loadWorkOrders()]);
+  }
+
+  function isScheduleAdjustable(status) {
+    return !['DONE', 'CANCELLED'].includes(String(status || '').toUpperCase());
+  }
+
+  function bindScheduleWeekControls() {
+    els.engineerSchedule.querySelectorAll('[data-schedule-week]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const current = parseBusinessDate(getScheduleWeekStart()) || parseBusinessDate(weekStartForBusinessDate(beijingTodayString()));
+        if (button.dataset.scheduleWeek === 'prev') {
+          state.scheduleWeekStart = formatBusinessDate(addBusinessDays(current, -7));
+        } else if (button.dataset.scheduleWeek === 'next') {
+          state.scheduleWeekStart = formatBusinessDate(addBusinessDays(current, 7));
+        } else {
+          state.scheduleWeekStart = weekStartForBusinessDate(beijingTodayString());
+        }
+        loadEngineerSchedule().catch((error) => showMessage(error.message));
+      });
+    });
+    els.engineerSchedule.querySelector('[data-schedule-week-date]')?.addEventListener('change', (event) => {
+      const value = event.currentTarget.value;
+      if (!value) {
+        return;
+      }
+      state.scheduleWeekStart = weekStartForBusinessDate(value);
+      loadEngineerSchedule().catch((error) => showMessage(error.message));
+    });
+  }
+
+  function bindScheduleEngineerControls(totalPages) {
+    const searchInput = els.engineerSchedule.querySelector('[data-schedule-engineer-search]');
+    searchInput?.addEventListener('input', (event) => {
+      state.scheduleEngineerQuery = event.currentTarget.value || '';
+      state.schedulePage = 1;
+      renderEngineerScheduleByEngineer();
+      const nextInput = els.engineerSchedule.querySelector('[data-schedule-engineer-search]');
+      nextInput?.focus();
+      nextInput?.setSelectionRange(nextInput.value.length, nextInput.value.length);
+    });
+    els.engineerSchedule.querySelector('[data-schedule-page-size]')?.addEventListener('change', (event) => {
+      state.schedulePageSize = Number(event.currentTarget.value) || 8;
+      state.schedulePage = 1;
+      renderEngineerScheduleByEngineer();
+    });
+    els.engineerSchedule.querySelectorAll('[data-schedule-page]').forEach((button) => {
+      button.addEventListener('click', () => {
+        if (button.dataset.schedulePage === 'prev') {
+          state.schedulePage = Math.max(1, state.schedulePage - 1);
+        } else {
+          state.schedulePage = Math.min(totalPages, state.schedulePage + 1);
+        }
+        renderEngineerScheduleByEngineer();
+      });
+    });
+    const juniorSearchInput = els.engineerSchedule.querySelector('[data-junior-engineer-search]');
+    juniorSearchInput?.addEventListener('input', (event) => {
+      state.juniorEngineerQuery = event.currentTarget.value || '';
+      renderEngineerScheduleByEngineer();
+      const nextInput = els.engineerSchedule.querySelector('[data-junior-engineer-search]');
+      nextInput?.focus();
+      nextInput?.setSelectionRange(nextInput.value.length, nextInput.value.length);
+    });
+  }
+
+  function renderPendingScheduleAdjustments(items) {
+    if (!items.length) {
+      return '<div class="schedule-requests empty-state">暂无待确认排班调整</div>';
+    }
+    return `
+      <div class="schedule-requests">
+        <h3>待确认排班调整</h3>
+        ${items.map((item) => `
+          <div class="schedule-request-card">
+            <div>
+              <strong>工单 #${escapeHtml(item.work_order_id)} · ${escapeHtml(item.requester_name || item.source)}</strong>
+              <div class="meta">${escapeHtml(item.original_scheduled_date)} ${escapeHtml(item.original_schedule_window)} → ${escapeHtml(item.target_scheduled_date)} ${escapeHtml(item.target_schedule_window)}</div>
+              <div class="meta">${escapeHtml(item.original_engineer_name)} → ${escapeHtml(item.target_engineer_name)}</div>
+              <div class="meta">原因：${escapeHtml(item.reason || '未填写')}</div>
+            </div>
+            <div class="inline-actions">
+              <button type="button" data-schedule-approve="${item.id}">同意</button>
+              <button type="button" class="secondary-btn" data-schedule-reject="${item.id}">驳回</button>
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  function bindScheduleRequestActions() {
+    els.engineerSchedule.querySelectorAll('[data-schedule-approve]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const comment = window.prompt('审批意见', '同意调整');
+        if (comment === null) return;
+        await fetchJson(`/api/ops/schedule/adjustment-requests/${button.dataset.scheduleApprove}/approve`, {
+          method: 'POST',
+          body: JSON.stringify({ comment }),
+        });
+        showMessage('已同意排班调整');
+        await Promise.all([loadEngineerSchedule(), loadWorkOrders()]);
+      });
+    });
+    els.engineerSchedule.querySelectorAll('[data-schedule-reject]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        const comment = window.prompt('驳回原因', '不同意调整');
+        if (comment === null) return;
+        await fetchJson(`/api/ops/schedule/adjustment-requests/${button.dataset.scheduleReject}/reject`, {
+          method: 'POST',
+          body: JSON.stringify({ comment }),
+        });
+        showMessage('已驳回排班调整');
+        await loadEngineerSchedule();
+      });
+    });
+  }
+
+  async function submitAdminScheduleDrop(scheduledDate, scheduleWindow) {
+    const drag = state.scheduleDrag;
+    if (!drag || !scheduledDate || !scheduleWindow) {
+      return;
+    }
+    const adjustment = await openAdminScheduleConfirm(drag, scheduledDate, scheduleWindow);
+    if (!adjustment) {
+      return;
+    }
+    await fetchJson('/api/ops/schedule/adjustments', {
+      method: 'POST',
+      body: JSON.stringify({
+        work_order_id: drag.workOrderId,
+        target_engineer_userid: adjustment.targetEngineerUserId,
+        target_engineer_name: adjustment.targetEngineerName,
+        scheduled_date: scheduledDate,
+        schedule_window: scheduleWindow,
+        reason: adjustment.reason,
+      }),
+    });
+    showMessage('排班已调整');
+    await Promise.all([loadEngineerSchedule(), loadWorkOrders()]);
+  }
+
+  function openAdminScheduleConfirm(drag, scheduledDate, scheduleWindow) {
+    return new Promise((resolve) => {
+      const users = (state.engineerSchedule?.engineers || []).filter((item) => item.userid);
+      const options = users.map((item) => `
+        <option value="${escapeHtml(item.userid)}" ${item.userid === drag.engineerUserId ? 'selected' : ''}>
+          ${escapeHtml(item.name || item.userid)}（${escapeHtml(item.userid)}）
+        </option>
+      `).join('');
+      const overlay = document.createElement('div');
+      overlay.className = 'schedule-adjust-overlay';
+      overlay.innerHTML = `
+        <div class="schedule-adjust-dialog" role="dialog" aria-modal="true" aria-labelledby="schedule-adjust-title">
+          <div class="schedule-adjust-header">
+            <h3 id="schedule-adjust-title">确认调整排班</h3>
+            <button type="button" class="secondary-btn" data-schedule-cancel>关闭</button>
+          </div>
+          <form class="schedule-adjust-form">
+            <div class="schedule-adjust-summary">
+              <strong>工单 #${escapeHtml(drag.workOrderId)}</strong>
+              <span>调整到 ${escapeHtml(formatScheduleDay(scheduledDate))} ${escapeHtml(scheduleWindow)}</span>
+            </div>
+            <label>
+              目标大工
+              <select name="engineer_userid">
+                ${options || `<option value="${escapeHtml(drag.engineerUserId || '')}">${escapeHtml(drag.engineerName || drag.engineerUserId || '原大工')}</option>`}
+              </select>
+            </label>
+            <label>
+              调整原因
+              <textarea name="reason" required>管理台拖动调整排班</textarea>
+            </label>
+            <div class="inline-actions schedule-adjust-actions">
+              <button type="submit">确认同步数据库</button>
+              <button type="button" class="secondary-btn" data-schedule-cancel>取消</button>
+            </div>
+          </form>
+        </div>
+      `;
+      const close = (value) => {
+        overlay.remove();
+        resolve(value);
+      };
+      overlay.addEventListener('click', (event) => {
+        if (event.target === overlay || event.target.closest('[data-schedule-cancel]')) {
+          close(null);
+        }
+      });
+      overlay.querySelector('form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        const formData = new FormData(event.currentTarget);
+        const targetEngineerUserId = String(formData.get('engineer_userid') || drag.engineerUserId || '').trim();
+        const matchedEngineer = users.find((item) => item.userid === targetEngineerUserId);
+        const reason = String(formData.get('reason') || '').trim();
+        if (!reason) {
+          showMessage('请输入排班调整原因');
+          return;
+        }
+        close({
+          targetEngineerUserId,
+          targetEngineerName: matchedEngineer?.name || drag.engineerName || targetEngineerUserId,
+          reason,
+        });
+      });
+      document.body.appendChild(overlay);
+      overlay.querySelector('textarea')?.focus();
+    });
+  }
+
+  function formatScheduleDay(value) {
+    const parts = formatScheduleDayParts(value);
+    return `${parts.dateLabel} ${parts.weekday}`;
+  }
+
+  function formatScheduleDayParts(value) {
+    const date = new Date(`${value}T00:00:00`);
+    if (Number.isNaN(date.getTime())) {
+      return { weekday: value, dateLabel: value };
+    }
+    const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    return { weekday: weekdays[date.getDay()], dateLabel: value.slice(5) };
+  }
+
+  function scheduleStatusClass(status) {
+    if (status === 'DONE') return 'priority-low';
+    if (status === 'IN_PROGRESS') return 'priority-medium';
+    if (status === 'CANCELLED') return 'priority-muted';
+    return 'priority-high';
+  }
+
+  function schedulePriority(status) {
+    if (status === 'DONE') return { className: 'priority-low', label: '低' };
+    if (status === 'IN_PROGRESS') return { className: 'priority-medium', label: '中' };
+    if (status === 'CANCELLED') return { className: 'priority-muted', label: '停' };
+    return { className: 'priority-high', label: '高' };
   }
 
   async function loadReviews() {
@@ -777,8 +2017,7 @@
           <span class="tag">方案${plan.plan_code}</span>
         </div>
         <p>${plan.summary}</p>
-        <div class="meta">工程师：${plan.content.engineer_name} | 时间：${plan.content.scheduled_at}</div>
-        <div class="meta">任务：${plan.content.task_content}</div>
+        ${renderStructuredPlanContent(plan)}
       </label>
     `).join('');
 
@@ -797,10 +2036,10 @@
         <form id="review-decision-form">
           ${planCards}
           <div class="toolbar">
-            <label><input type="radio" name="decision-mode" value="DIRECT" checked /> 直接采用选中方案</label>
-            <label><input type="radio" name="decision-mode" value="CUSTOM" /> 基于选中方案修改</label>
+            <label><input type="radio" name="decision-mode" value="CUSTOM" checked /> 编辑后提交</label>
+            <label><input type="radio" name="decision-mode" value="DIRECT" /> 直接采用选中方案</label>
           </div>
-          <div id="custom-plan-fields" class="custom-plan-form hidden">
+          <div id="custom-plan-fields" class="custom-plan-form">
             <label>审核人<input type="text" name="reviewer_name" value="${state.user ? state.user.name : '调度员'}" /></label>
             <label>最终标题<input type="text" name="title" placeholder="仅自定义时使用" /></label>
             <label>工程师账号
@@ -813,7 +2052,7 @@
             <label>出工日期<input type="date" name="scheduled_date" value="${defaultSchedule.date}" /></label>
             <label>时间窗
               <select name="scheduled_window">
-                ${buildHourlyWindowOptions(defaultSchedule.window)}
+                ${buildWindowOptions(defaultSchedule.window)}
               </select>
             </label>
             <label style="grid-column: 1 / -1;">任务内容<textarea name="task_content" placeholder="仅自定义时使用"></textarea></label>
@@ -950,7 +2189,7 @@
         <div>${item.problem_type}</div>
         <div>${item.location}</div>
         <div><span class="tag">${statusLabel(item.status)}</span></div>
-        <div>${new Date(item.created_at).toLocaleString()}</div>
+        <div>${escapeHtml(formatDateTime(item.created_at))}</div>
       </div>
     `).join('') || '<div class="empty-state">暂无请求数据</div>';
     // Request list stays scannable, while one click reveals the complete
@@ -977,6 +2216,9 @@
     const workOrders = detail.work_orders || [];
     const processingResult = detail.processing_result || null;
     const processingView = detail.processing_view || null;
+    const vehicleSnapshot = mergeVehicleSnapshot(detail.vehicle_snapshot || {}, firstBusinessSnapshot(plans));
+    const vehicleInfo = vehicleSnapshot.vehicle || {};
+    const customerInfo = vehicleSnapshot.customer || {};
     const attachmentsSection = attachments.length
       ? `
         <div class="attachment-list">
@@ -993,6 +2235,14 @@
           <div class="meta">审核人：${escapeHtml(decision.reviewer_name || '未填写')} | 时间：${escapeHtml(formatDateTime(decision.created_at))}</div>
           <div class="meta">备注：${escapeHtml(decision.comment || '无备注')}</div>
           ${decision.final_plan ? `<div class="meta">最终方案：${escapeHtml(decision.final_plan.title || decision.base_plan_code || '未填写')}</div>` : ''}
+          ${decision.audit ? `
+            <details>
+              <summary>AI 原始方案 / 人工最终方案</summary>
+              <div class="meta">AI：${escapeHtml(decision.audit.ai_original_plan?.title || decision.base_plan_code || '未填写')} | ${escapeHtml(decision.audit.ai_original_plan?.scheduled_at || '未填写')}</div>
+              <div class="meta">人工：${escapeHtml(decision.audit.human_final_plan?.title || decision.base_plan_code || '未填写')} | ${escapeHtml(decision.audit.human_final_plan?.scheduled_at || '未填写')}</div>
+              <pre>${escapeHtml(JSON.stringify(decision.audit.changed_fields || {}, null, 2))}</pre>
+            </details>
+          ` : ''}
         </div>
       `).join('')
       : '<div class="helper">暂无审核记录</div>';
@@ -1001,8 +2251,7 @@
         <div class="event-card">
           <strong>${escapeHtml(plan.title)} <span class="tag">方案${escapeHtml(plan.plan_code)}</span></strong>
           <div class="meta">${escapeHtml(plan.summary || '无摘要')}</div>
-          <div class="meta">工程师：${escapeHtml(plan.content?.engineer_name || '未填写')} | 时间：${escapeHtml(plan.content?.scheduled_at || '未填写')}</div>
-          <div class="meta">任务：${escapeHtml(plan.content?.task_content || '未填写')}</div>
+          ${renderStructuredPlanContent(plan)}
         </div>
       `).join('')
       : '<div class="helper">暂无候选方案</div>';
@@ -1024,10 +2273,16 @@
           ${renderKeyValueItem('状态', request.status)}
           ${renderKeyValueItem('客户姓名', request.customer_name)}
           ${renderKeyValueItem('联系电话', request.customer_phone)}
-          ${renderKeyValueItem('车牌号', request.vehicle_plate || '未填写')}
+          ${renderKeyValueItem('车牌号', request.vehicle_plate || vehicleInfo.vehicle_plate || '未匹配')}
+          ${renderKeyValueItem('VIN/车架号', vehicleInfo.entity_id || vehicleInfo.vin || '未匹配')}
+          ${renderKeyValueItem('车型', vehicleInfo.car_type || '未匹配')}
+          ${renderKeyValueItem('矿点/客户', customerInfo.mine_name || customerInfo.customer_name || vehicleInfo.customer_name || request.customer_name || '未匹配')}
+          ${renderKeyValueItem('档案位置', customerInfo.location || request.location || '未匹配')}
+          ${renderKeyValueItem('服务仓', customerInfo.warehouse || '未匹配')}
+          ${renderKeyValueItem('矿区责任大工', customerInfo.senior_maintenance || customerInfo.mine_engineer || '未匹配')}
+          ${renderKeyValueItem('质保到期', vehicleInfo.date_warranty_expire || vehicleInfo.warranty_expire_date || '未匹配')}
           ${renderKeyValueItem('车辆是否停运', request.service_suspension ? '是' : '否')}
           ${renderKeyValueItem('问题类型', request.problem_type)}
-          ${renderKeyValueItem('位置', request.location)}
           ${renderKeyValueItem('提交时间', formatDateTime(request.created_at))}
         </div>
       </div>
@@ -1120,6 +2375,7 @@
     const workOrder = detail.work_order;
     const request = detail.request;
     const events = detail.events || [];
+    const workOrderSchedule = parseScheduledSlot(workOrder.scheduled_at || '');
     const redispatchForm = state.user && state.user.role === 'admin' && PORTAL_ROLE === 'admin'
       ? `
         <h3>重新派发</h3>
@@ -1131,7 +2387,8 @@
           </label>
           <label>工程师姓名<input type="text" name="engineer_name" value="${workOrder.engineer_name}" readonly /></label>
           <label>工程师企业微信账号<input type="text" name="engineer_wecom_userid" value="${workOrder.engineer_wecom_userid}" readonly /></label>
-          <label>出工时间<input type="text" name="scheduled_at" value="${workOrder.scheduled_at}" /></label>
+          <label>出工日期<input type="date" name="scheduled_date" value="${workOrderSchedule.date}" /></label>
+          <label>时间窗<select name="scheduled_window">${buildWindowOptions(workOrderSchedule.window)}</select></label>
           <label style="grid-column: 1 / -1;">任务内容<input type="text" name="task_content" value="${workOrder.task_content}" /></label>
           <label style="grid-column: 1 / -1;">修改说明<textarea name="remark" placeholder="请输入重派发原因"></textarea></label>
           <div class="inline-actions"><button type="submit">保存并重新派发</button></div>
@@ -1164,7 +2421,7 @@
         ${(events.length ? events.map((event) => `
           <div class="event-card">
             <strong>${event.event_type}</strong>
-            <div class="meta">${event.operator_name} | ${new Date(event.created_at).toLocaleString()}</div>
+            <div class="meta">${escapeHtml(event.operator_name)} | ${escapeHtml(formatDateTime(event.created_at))}</div>
             <div class="meta">${event.remark || '无备注'}</div>
           </div>
         `).join('') : '<div class="empty-state">暂无事件记录</div>')}
@@ -1178,13 +2435,21 @@
       redispatchFormElement.addEventListener('submit', async (event) => {
         event.preventDefault();
         const formData = new FormData(event.currentTarget);
+        const scheduledAt = buildScheduledAt(
+          formData.get('scheduled_date') || '',
+          formData.get('scheduled_window') || '',
+        );
+        if (!scheduledAt) {
+          showMessage('请选择出工日期和时间窗');
+          return;
+        }
         try {
           await fetchJson(`/api/ops/work-orders/${workOrder.id}/redispatch`, {
             method: 'POST',
             body: JSON.stringify({
               engineer_name: formData.get('engineer_name'),
               engineer_wecom_userid: formData.get('engineer_wecom_userid') || '',
-              scheduled_at: formData.get('scheduled_at'),
+              scheduled_at: scheduledAt,
               task_content: formData.get('task_content'),
               remark: formData.get('remark') || '',
             }),

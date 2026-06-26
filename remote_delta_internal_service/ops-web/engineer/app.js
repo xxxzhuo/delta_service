@@ -10,14 +10,27 @@
   const PORTAL_ROLE = 'engineer';
   const TOKEN_KEY = 'repair-mvp-token-engineer';
   const USER_KEY = 'repair-mvp-user-engineer';
+  const BUSINESS_TIME_ZONE = 'Asia/Shanghai';
+  const BUSINESS_DATETIME_FORMATTER = new Intl.DateTimeFormat('zh-CN', {
+    timeZone: BUSINESS_TIME_ZONE,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hour12: false,
+  });
 
   const state = {
     token: localStorage.getItem(TOKEN_KEY) || '',
     user: JSON.parse(localStorage.getItem(USER_KEY) || 'null'),
     runtimeConfig: null,
     workOrders: [],
+    engineerSchedule: null,
     selectedWorkOrderId: null,
     pendingWorkOrderIdFromHash: null,
+    scheduleDrag: null,
   };
 
   const WORK_ORDER_STATUS_LABELS = {
@@ -43,6 +56,8 @@
     workOrderStatusFilter: document.getElementById('work-order-status-filter'),
     workOrderList: document.getElementById('work-order-list'),
     workOrderDetail: document.getElementById('work-order-detail'),
+    engineerSchedule: document.getElementById('engineer-schedule'),
+    loadEngineerSchedule: document.getElementById('load-engineer-schedule'),
     summaryTotal: document.getElementById('summary-total'),
     summaryDispatched: document.getElementById('summary-dispatched'),
     summaryInProgress: document.getElementById('summary-in-progress'),
@@ -125,6 +140,25 @@
 
   function showMessage(message) {
     window.alert(message);
+  }
+
+  function escapeHtml(value) {
+    return String(value ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatDateTime(value) {
+    if (!value) {
+      return '';
+    }
+    const raw = String(value).trim().replace(' ', 'T');
+    const normalized = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(raw) ? raw : `${raw}+08:00`;
+    const date = new Date(normalized);
+    return Number.isNaN(date.getTime()) ? String(value) : BUSINESS_DATETIME_FORMATTER.format(date);
   }
 
   function statusLabel(status) {
@@ -212,6 +246,7 @@
     els.logoutBtn.addEventListener('click', onLogout);
     els.refreshAll.addEventListener('click', () => refreshAll().catch((error) => showMessage(error.message)));
     document.getElementById('load-work-orders').addEventListener('click', () => loadWorkOrders().catch((error) => showMessage(error.message)));
+    els.loadEngineerSchedule?.addEventListener('click', () => loadEngineerSchedule().catch((error) => showMessage(error.message)));
     window.addEventListener('hashchange', () => {
       syncSelectionFromHash();
       if (state.token && state.user && state.user.role === 'engineer') {
@@ -264,7 +299,221 @@
   }
 
   async function refreshAll() {
-    await loadWorkOrders();
+    await Promise.all([loadWorkOrders(), loadEngineerSchedule()]);
+  }
+
+  async function loadEngineerSchedule() {
+    if (!els.engineerSchedule) {
+      return;
+    }
+    state.engineerSchedule = await fetchJson('/api/engineer/schedule');
+    renderEngineerSchedule();
+  }
+
+  function renderEngineerSchedule() {
+    const data = state.engineerSchedule;
+    if (!els.engineerSchedule || !data) {
+      return;
+    }
+    const engineer = (data.engineers || [])[0] || state.user || {};
+    const dates = data.dates || [];
+    const windows = data.windows || [];
+    const cells = data.cells || {};
+    const headerCells = dates.map((day) => {
+      const parts = formatScheduleDayParts(day);
+      return `<th><span class="schedule-weekday">${escapeHtml(parts.weekday)}</span><small>${escapeHtml(parts.dateLabel)}</small></th>`;
+    }).join('');
+    const rows = windows.map((windowName) => {
+      const dateCells = dates.map((day) => {
+        const cell = cells?.[engineer.userid || engineer.user_id]?.[day]?.[windowName] || { count: 0, work_orders: [] };
+        const cards = cell.work_orders || [];
+        const cardsHtml = cards.map((item) => {
+          const pending = (item.pending_adjustments || []).length > 0;
+          const priority = schedulePriority(item.status);
+          const adjustable = isScheduleAdjustable(item.status);
+          return `
+          <button type="button" draggable="${adjustable ? 'true' : 'false'}" class="schedule-card ${scheduleStatusClass(item.status)} ${pending ? 'schedule-pending' : ''} ${adjustable ? '' : 'schedule-locked'}" data-work-order-id="${item.id}" data-work-order-status="${escapeHtml(item.status || '')}" aria-label="申请调整 ${escapeHtml(item.work_order_no)} 排班">
+            <span class="schedule-card-title">${escapeHtml(item.work_order_no)}</span>
+            <span class="schedule-card-text">${escapeHtml(item.customer_name || '未填写客户')}</span>
+            <span class="schedule-card-text">${escapeHtml(item.location || '未填写地点')}</span>
+            <span class="schedule-card-footer">
+              <span class="priority-pill ${priority.className}"><i></i>${escapeHtml(priority.label)}</span>
+              <span class="schedule-card-engineer">${escapeHtml(statusLabel(item.status))}</span>
+            </span>
+            ${pending ? '<span class="schedule-card-badge">待确认</span>' : ''}
+          </button>
+        `;
+        }).join('');
+        return `
+          <td class="content-cell ${cards.length ? 'busy' : 'free'}" data-schedule-date="${escapeHtml(day)}" data-schedule-window="${escapeHtml(windowName)}">
+            ${cardsHtml || '<div class="empty-placeholder">空</div>'}
+          </td>
+        `;
+      }).join('');
+      return `
+        <tr>
+          <th class="period-cell">${escapeHtml(windowName)}</th>
+          ${dateCells}
+        </tr>
+      `;
+    }).join('');
+    els.engineerSchedule.innerHTML = `
+      <div class="schedule-container">
+        <div class="schedule-header">
+          <div class="title-section">
+            <h2><span class="schedule-title-icon" aria-hidden="true"></span>个人排班表</h2>
+            <p>上午 / 下午 / 晚上拖拽申请调整 · ${escapeHtml(data.date_from)} 至 ${escapeHtml(data.date_to)} · ${escapeHtml(engineer.name || state.user?.name || '')}</p>
+          </div>
+          <div class="schedule-legend">
+            <span><i class="legend-dot priority-high"></i>高优先级</span>
+            <span><i class="legend-dot priority-medium"></i>中优先级</span>
+            <span><i class="legend-dot priority-low"></i>低优先级</span>
+          </div>
+        </div>
+        <div class="schedule-scroll">
+          <table class="schedule-table timetable">
+            <thead>
+              <tr><th><span>时段 /</span><span>星期</span></th>${headerCells}</tr>
+            </thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+    els.engineerSchedule.querySelectorAll('[data-work-order-id]').forEach((button) => {
+      button.addEventListener('click', async () => {
+        await selectWorkOrder(Number(button.dataset.workOrderId));
+      });
+      button.addEventListener('dragstart', (event) => {
+        if (!isScheduleAdjustable(button.dataset.workOrderStatus)) {
+          event.preventDefault();
+          showMessage('\u5df2\u5b8c\u6210\u6216\u5df2\u53d6\u6d88\u7684\u5de5\u5355\u4e0d\u80fd\u8c03\u6574\u6392\u73ed');
+          return;
+        }
+        state.scheduleDrag = { workOrderId: Number(button.dataset.workOrderId) };
+        event.dataTransfer.effectAllowed = 'move';
+      });
+      button.addEventListener('dragend', () => {
+        state.scheduleDrag = null;
+      });
+    });
+    els.engineerSchedule.querySelectorAll('[data-schedule-date]').forEach((cell) => {
+      cell.addEventListener('dragover', (event) => {
+        if (!state.scheduleDrag) return;
+        event.preventDefault();
+        cell.classList.add('drag-over');
+      });
+      cell.addEventListener('dragleave', () => cell.classList.remove('drag-over'));
+      cell.addEventListener('drop', async (event) => {
+        event.preventDefault();
+        cell.classList.remove('drag-over');
+        if (!state.scheduleDrag) return;
+        await submitEngineerScheduleRequest(cell.dataset.scheduleDate, cell.dataset.scheduleWindow);
+      });
+    });
+  }
+
+  function isScheduleAdjustable(status) {
+    return !['DONE', 'CANCELLED'].includes(String(status || '').toUpperCase());
+  }
+
+  async function submitEngineerScheduleRequest(scheduledDate, scheduleWindow) {
+    const drag = state.scheduleDrag;
+    if (!drag || !scheduledDate || !scheduleWindow) {
+      return;
+    }
+    const reason = await openEngineerScheduleReason(drag, scheduledDate, scheduleWindow);
+    if (!reason) {
+      return;
+    }
+    await fetchJson('/api/engineer/schedule/adjustment-requests', {
+      method: 'POST',
+      body: JSON.stringify({
+        work_order_id: drag.workOrderId,
+        scheduled_date: scheduledDate,
+        schedule_window: scheduleWindow,
+        reason,
+      }),
+    });
+    showMessage('调整申请已提交，等待管理台确认');
+    await loadEngineerSchedule();
+  }
+
+  function openEngineerScheduleReason(drag, scheduledDate, scheduleWindow) {
+    return new Promise((resolve) => {
+      const overlay = document.createElement('div');
+      overlay.className = 'schedule-adjust-overlay';
+      overlay.innerHTML = `
+        <div class="schedule-adjust-dialog" role="dialog" aria-modal="true" aria-labelledby="schedule-adjust-title">
+          <div class="schedule-adjust-header">
+            <h3 id="schedule-adjust-title">申请调整排班</h3>
+            <button type="button" class="secondary-btn" data-schedule-cancel>关闭</button>
+          </div>
+          <form class="schedule-adjust-form">
+            <div class="schedule-adjust-summary">
+              <strong>工单 #${escapeHtml(drag.workOrderId)}</strong>
+              <span>申请调整到 ${escapeHtml(formatScheduleDay(scheduledDate))} ${escapeHtml(scheduleWindow)}</span>
+            </div>
+            <label>
+              调整原因
+              <textarea name="reason" required placeholder="请填写需要调整的原因"></textarea>
+            </label>
+            <div class="inline-actions schedule-adjust-actions">
+              <button type="submit">提交申请</button>
+              <button type="button" class="secondary-btn" data-schedule-cancel>取消</button>
+            </div>
+          </form>
+        </div>
+      `;
+      const close = (value) => {
+        overlay.remove();
+        resolve(value);
+      };
+      overlay.addEventListener('click', (event) => {
+        if (event.target === overlay || event.target.closest('[data-schedule-cancel]')) {
+          close('');
+        }
+      });
+      overlay.querySelector('form').addEventListener('submit', (event) => {
+        event.preventDefault();
+        const reason = String(new FormData(event.currentTarget).get('reason') || '').trim();
+        if (!reason) {
+          showMessage('调整原因必填');
+          return;
+        }
+        close(reason);
+      });
+      document.body.appendChild(overlay);
+      overlay.querySelector('textarea')?.focus();
+    });
+  }
+
+  function formatScheduleDay(value) {
+    const parts = formatScheduleDayParts(value);
+    return `${parts.dateLabel} ${parts.weekday}`;
+  }
+
+  function formatScheduleDayParts(value) {
+    const date = new Date(`${value}T00:00:00`);
+    if (Number.isNaN(date.getTime())) {
+      return { weekday: value, dateLabel: value };
+    }
+    const weekdays = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+    return { weekday: weekdays[date.getDay()], dateLabel: value.slice(5) };
+  }
+
+  function scheduleStatusClass(status) {
+    if (status === 'DONE') return 'priority-low';
+    if (status === 'IN_PROGRESS') return 'priority-medium';
+    if (status === 'CANCELLED') return 'priority-muted';
+    return 'priority-high';
+  }
+
+  function schedulePriority(status) {
+    if (status === 'DONE') return { className: 'priority-low', label: '低' };
+    if (status === 'IN_PROGRESS') return { className: 'priority-medium', label: '中' };
+    if (status === 'CANCELLED') return { className: 'priority-muted', label: '停' };
+    return { className: 'priority-high', label: '高' };
   }
 
   async function loadWorkOrders() {
@@ -359,7 +608,7 @@
         ${(events.length ? events.map((event) => `
           <div class="event-card">
             <strong>${event.event_type}</strong>
-            <div class="meta">${event.operator_name} | ${new Date(event.created_at).toLocaleString()}</div>
+            <div class="meta">${escapeHtml(event.operator_name)} | ${escapeHtml(formatDateTime(event.created_at))}</div>
             <div class="meta">${event.remark || '无备注'}</div>
           </div>
         `).join('') : '<div class="empty-state">暂无事件记录</div>')}

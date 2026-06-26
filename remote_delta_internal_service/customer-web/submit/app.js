@@ -7,10 +7,10 @@
  */
 (function () {
   const FIELD_RULES = {
-    customer_name: { label: '客户姓名', required: true },
-    customer_phone: { label: '联系电话', required: true },
-    location: { label: '报修地点', required: true },
-    problem_type: { label: '问题类型', required: true, maxLength: 128 },
+    customer_name: { label: '客户姓名', required: false },
+    customer_phone: { label: '联系电话', required: false },
+    location: { label: '报修地点', required: false },
+    problem_type: { label: '问题类型', required: false, maxLength: 128 },
     problem_desc: { label: '问题描述', required: true },
   };
 
@@ -19,6 +19,7 @@
     uploading: false,
     submitting: false,
     runtimeConfig: null,
+    vehicleLookupTimer: null,
   };
 
   const els = {
@@ -28,6 +29,9 @@
     problemTypeError: document.getElementById('problem_type-error'),
     vehiclePlate: document.getElementById('vehicle_plate'),
     vehiclePlateLabel: document.getElementById('vehicle-plate-label'),
+    vehicleLookupHint: document.getElementById('vehicle-lookup-hint'),
+    customerName: document.getElementById('customer_name'),
+    location: document.getElementById('location'),
     attachmentInput: document.getElementById('attachment-input'),
     attachmentList: document.getElementById('attachment-list'),
     submitBtn: document.getElementById('submit-btn'),
@@ -87,6 +91,55 @@
     els.vehiclePlate.required = required;
     els.vehiclePlateLabel.textContent = required ? '车牌号（必填）' : '车牌号（可选）';
     els.vehiclePlate.placeholder = required ? '请输入车牌号' : '如无车辆可不填';
+  }
+
+  function setVehicleLookupHint(message, tone = '') {
+    if (!els.vehicleLookupHint) {
+      return;
+    }
+    els.vehicleLookupHint.textContent = message || '';
+    els.vehicleLookupHint.classList.toggle('hidden', !message);
+    els.vehicleLookupHint.dataset.tone = tone;
+  }
+
+  function applyVehicleSnapshot(snapshot) {
+    const vehicle = snapshot?.vehicle || {};
+    const customer = snapshot?.customer || {};
+    const customerName = customer.mine_name || customer.customer_name || '';
+    const location = customer.location || customer.mine_name || customer.customer_name || '';
+    if (customerName && !els.customerName.value.trim()) {
+      els.customerName.value = customerName;
+    }
+    if (location && !els.location.value.trim()) {
+      els.location.value = location;
+    }
+    const parts = [
+      vehicle.vehicle_plate ? `车牌：${vehicle.vehicle_plate}` : '',
+      vehicle.vin ? `车架号：${vehicle.vin}` : '',
+      vehicle.car_type ? `车型：${vehicle.car_type}` : '',
+      customerName ? `矿点：${customerName}` : '',
+    ].filter(Boolean);
+    setVehicleLookupHint(parts.length ? `已识别车辆档案：${parts.join('；')}` : '已识别车辆档案', 'success');
+  }
+
+  async function lookupVehicleByPlate() {
+    const plate = els.vehiclePlate.value.trim();
+    if (!plate) {
+      setVehicleLookupHint('');
+      return;
+    }
+    setVehicleLookupHint('正在识别车辆档案...', 'loading');
+    try {
+      const snapshot = await CustomerApi.lookupVehicle(plate);
+      applyVehicleSnapshot(snapshot);
+    } catch (error) {
+      setVehicleLookupHint(error.message || '未找到车辆档案，请核对车牌号', 'warning');
+    }
+  }
+
+  function onVehiclePlateInput() {
+    window.clearTimeout(state.vehicleLookupTimer);
+    state.vehicleLookupTimer = window.setTimeout(lookupVehicleByPlate, 500);
   }
 
   function renderAttachments() {
@@ -169,6 +222,8 @@
     els.form.addEventListener('submit', onSubmit);
     els.attachmentInput.addEventListener('change', onAttachmentSelected);
     els.problemType.addEventListener('input', onProblemTypeInput);
+    els.vehiclePlate.addEventListener('input', onVehiclePlateInput);
+    els.vehiclePlate.addEventListener('blur', lookupVehicleByPlate);
     onProblemTypeInput();
     try {
       const config = await CustomerApi.loadRuntimeConfig();

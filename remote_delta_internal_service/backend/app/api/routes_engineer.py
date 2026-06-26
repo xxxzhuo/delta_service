@@ -14,8 +14,8 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_app_settings, get_db, get_engineer_identity
 from app.core.config import Settings
 from app.services.notifications import NotificationService
-from app.schemas.api import WorkOrderProgressUpdate
-from app.services.request_flow import WorkOrderService
+from app.schemas.api import ScheduleAdjustmentSubmit, WorkOrderProgressUpdate
+from app.services.request_flow import EngineerScheduleService, ScheduleAdjustmentService, WorkOrderService
 
 router = APIRouter(prefix='/engineer', tags=['engineer'])
 
@@ -31,6 +31,43 @@ def list_my_work_orders(
 
     service = WorkOrderService(NotificationService(settings))
     return service.list_work_orders_for_engineer(session, engineer_userid=engineer['sub'], status_filter=status)
+
+
+@router.get('/schedule')
+def get_my_schedule(
+    date_from: str | None = Query(default=None),
+    date_to: str | None = Query(default=None),
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    engineer: dict = Depends(get_engineer_identity),
+) -> dict:
+    """Return the current engineer's personal schedule matrix."""
+
+    return EngineerScheduleService(settings).schedule(
+        session,
+        date_from=date_from,
+        date_to=date_to,
+        engineer_userid=engineer['sub'],
+        engineer_name=engineer['name'],
+    )
+
+
+@router.post('/schedule/adjustment-requests')
+def create_my_schedule_adjustment_request(
+    payload: ScheduleAdjustmentSubmit,
+    session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+    engineer: dict = Depends(get_engineer_identity),
+) -> dict:
+    """Submit a schedule adjustment request for the current engineer's work order."""
+
+    service = ScheduleAdjustmentService(NotificationService(settings))
+    return service.create_engineer_request(
+        session,
+        payload,
+        engineer_userid=engineer['sub'],
+        engineer_name=engineer['name'],
+    )
 
 
 @router.get('/work-orders/{work_order_id}')

@@ -71,8 +71,9 @@ def resolve_work_order_target_specs(
 ) -> list[WeComTargetSpec]:
     """Prefer the assigned engineer userid, otherwise use configured defaults."""
 
-    if engineer_userid.strip():
-        return [WeComTargetSpec(type='user', ids=[engineer_userid.strip()])]
+    clean_userid = engineer_userid.strip()
+    if clean_userid and not clean_userid.startswith('#'):
+        return [WeComTargetSpec(type='user', ids=[clean_userid])]
     if explicit_specs:
         return explicit_specs
     return target_spec_from_userids(fallback_userids)

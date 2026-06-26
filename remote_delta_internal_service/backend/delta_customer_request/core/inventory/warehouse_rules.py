@@ -73,14 +73,12 @@ def enrich_inventory_and_pricing(
                 "new_name": payload.get("name"),
                 "car_type": None,
                 "subsystem": None,
-                "unit_cost": 0.0,
-                "labor_cost": 0.0,
-                "unit_price": 0.0,
-                "labor_price": 0.0,
-                "total_price": 0.0,
+                "price_missing": True,
             }
-            warning = f"No pricing row found for spare `{code}`; zero-valued pricing was emitted."
+            warning = f"No pricing row found for spare `{code}`; price remains pending."
             payload["pricing_warning"] = warning
+            payload["price_missing"] = True
+            payload["review_required"] = True
             data_quality_warnings.append(warning)
             manifest.warn(warning)
 
@@ -91,6 +89,20 @@ def enrich_inventory_and_pricing(
                 name = normalize_warehouse_name(raw_name)
                 if name and safe_float(state.get("stock")) > 0:
                     in_stock.append((name, state))
+        if not in_stock:
+            default_warehouse = customer_warehouse or "DefaultAvailable"
+            selected = default_warehouse
+            selected_state = {"stock": 999999.0, "safety_stock": 0.0, "default_available": True}
+            warning = f"No usable inventory row found for spare `{code}`; defaulted stock to available."
+            payload["inventory_default_available"] = True
+            payload["inventory_warning"] = warning
+            data_quality_warnings.append(warning)
+            manifest.warn(warning)
+            payload["pricing_info"] = pricing_info
+            payload["warehouse_info"] = selected
+            payload["warehouse_stock"] = selected_state["stock"]
+            payload["warehouse_safety_stock"] = selected_state["safety_stock"]
+            continue
 
         selected = None
         selected_state: dict[str, Any] | None = None

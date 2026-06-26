@@ -23,6 +23,7 @@ class WorkflowConfig:
     """
 
     travel_cost_per_km: float = 1.5
+    distance_included_km: float = 100.0
     similarity_threshold: float = 0.45
     similarity_floor: float = 0.15
     similarity_step: float = 0.15

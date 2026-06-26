@@ -111,11 +111,16 @@
     return apiRequest(`/mini/requests/${requestId}`);
   }
 
+  async function lookupVehicle(plate) {
+    return apiRequest(`/public/vehicles/lookup?plate=${encodeURIComponent(plate)}`);
+  }
+
   global.CustomerApi = {
     loadRuntimeConfig,
     uploadAttachment,
     createRepairRequest,
     listRepairRequests,
     getRepairRequestDetail,
+    lookupVehicle,
   };
 })(window);

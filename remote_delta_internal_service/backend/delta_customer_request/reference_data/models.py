@@ -9,14 +9,15 @@ Excel files, 简道云 API responses, a database, or a cache.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
 from typing import Any
+
+from app.core.timezone import beijing_now
 
 
 def _utc_now_iso() -> str:
     """Return an ISO timestamp suitable for snapshot metadata."""
 
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    return beijing_now().replace(microsecond=0).isoformat()
 
 
 @dataclass(frozen=True)

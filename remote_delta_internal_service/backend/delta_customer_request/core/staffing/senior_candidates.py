@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 from typing import Any
+
+from app.core.timezone import beijing_today
 
 from .travel_distance import infer_staff_location, lookup_distance
 
@@ -22,8 +24,8 @@ def build_senior_candidates(
     candidates: dict[str, dict[str, Any]] = {}
     preferred_name = str(customer_info.get("senior_maintenance") or "").strip()
     customer_name = str(customer_info.get("customer_name") or "").strip()
-    default_available_date = (date.today() + timedelta(days=1)).isoformat()
-    if preferred_name:
+    default_available_date = (beijing_today() + timedelta(days=1)).isoformat()
+    if preferred_name and senior_skills.get(preferred_name, {}).get(issue_type):
         schedule = staff_schedule.get(preferred_name, {})
         candidates[preferred_name] = {
             "available_date": schedule.get("available_date") or default_available_date,

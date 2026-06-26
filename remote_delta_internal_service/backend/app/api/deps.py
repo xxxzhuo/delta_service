@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings, get_settings
 from app.core.security import verify_token
 from app.db.session import get_db_session
+from app.services.internal_users import find_internal_user
 
 
 def get_db(session: Session = Depends(get_db_session)) -> Session:
@@ -45,10 +46,13 @@ def get_current_identity(
     active_role = payload.get('active_role') or payload.get('role')
     if not active_role:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail='访问令牌缺少角色信息')
+    person = find_internal_user(settings, str(payload.get('sub', '')))
+    if not person or not person.has_role(active_role):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail='访问令牌对应账号已失效')
     return {
-        'sub': payload['sub'],
+        'sub': person.userid,
         'role': active_role,
-        'name': payload.get('name', payload['sub']),
+        'name': person.name,
     }
 
 
@@ -61,14 +65,6 @@ def require_roles(*allowed_roles: str):
         return identity
 
     return _dependency
-
-
-def get_admin_or_dispatcher_identity(
-    identity: dict[str, Any] = Depends(require_roles('admin', 'dispatcher')),
-) -> dict[str, Any]:
-    """Resolve an internal user allowed to operate the shared ops portal."""
-
-    return identity
 
 
 def get_admin_identity(

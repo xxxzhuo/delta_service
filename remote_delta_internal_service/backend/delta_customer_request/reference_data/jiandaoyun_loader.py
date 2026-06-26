@@ -10,7 +10,7 @@ tables from after-sales requests and task records.
 from __future__ import annotations
 
 from dataclasses import asdict
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, timedelta
 import json
 from pathlib import Path
 import re
@@ -18,6 +18,7 @@ from typing import Any, Mapping
 
 from jdy_client import JdyClient, JdyCredentials
 
+from app.core.timezone import beijing_now, beijing_today
 from delta_customer_request.core.material.car_spares_cache import resolve_parts_sheet_name
 from delta_customer_request.core.vehicle_plate import normalize_vehicle_plate
 
@@ -28,7 +29,7 @@ ISSUE_TYPES = ("机械", "电气", "液压", "软件")
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    return beijing_now().replace(microsecond=0).isoformat()
 
 
 def _unwrap(value: Any) -> Any:
@@ -106,6 +107,30 @@ def _append_person(target: dict[str, str], value: Any) -> None:
     userid = _user_id(value)
     if name and userid:
         target.setdefault(name, userid)
+
+
+def _is_inactive_user(value: Mapping[str, Any]) -> bool:
+    username = _text(value.get("username") or value.get("integrate_id") or value.get("userid"))
+    status = _text(value.get("status"))
+    return username.startswith("#") or (bool(status) and status != "1")
+
+
+def _collect_inactive_user_names(value: Any, target: set[str]) -> None:
+    if isinstance(value, Mapping):
+        name = _user_name(value)
+        if name and _is_inactive_user(value):
+            target.add(name)
+        for item in value.values():
+            _collect_inactive_user_names(item, target)
+    elif isinstance(value, list):
+        for item in value:
+            _collect_inactive_user_names(item, target)
+
+
+def _engineer_allowed(name: str, active_names: set[str] | None, inactive_names: set[str]) -> bool:
+    if not name or name in inactive_names:
+        return False
+    return active_names is None or name in active_names
 
 
 def _default_skill_row() -> dict[str, bool]:
@@ -214,8 +239,11 @@ class JiandaoyunReferenceDataProvider:
         )
 
     def _map_sources(self, raw: Mapping[str, list[dict[str, Any]]]) -> dict[str, Any]:
-        engineer_userids = self._map_engineer_userids(raw.get("engineer_users", []))
+        engineer_userids, active_engineers, inactive_engineers = self._map_engineer_directory(raw.get("engineer_users", []))
+        inactive_engineers.update(self._discover_inactive_engineers(raw))
         for name, userid in self._discover_engineer_userids(raw).items():
+            if not _engineer_allowed(name, active_engineers, inactive_engineers):
+                continue
             engineer_userids.setdefault(name, userid)
 
         history_cases = self._map_history_cases(raw.get("history_cases", []), raw.get("history_spares", []))
@@ -223,20 +251,20 @@ class JiandaoyunReferenceDataProvider:
 
         vehicles = self._map_vehicles(raw.get("vehicles", []))
         customers = self._map_customers(raw.get("customers", []))
-        derived = self._derive_from_cases([*history_cases, *task_cases], engineer_userids)
+        derived = self._derive_from_cases([*history_cases, *task_cases], engineer_userids, active_engineers, inactive_engineers)
         vehicles.update({key: value for key, value in derived["vehicles"].items() if key not in vehicles})
         customers.update({key: value for key, value in derived["customers"].items() if key not in customers})
-        mine_engineers = self._map_mine_engineers(raw.get("mine_engineers", []))
+        mine_engineers = self._map_mine_engineers(raw.get("mine_engineers", []), active_engineers, inactive_engineers)
         self._apply_mine_engineers(customers, mine_engineers)
         self._reconcile_vehicle_customers(vehicles, customers)
 
-        senior_skills = self._map_senior_skills(raw.get("senior_skills", []))
-        staff_schedule = self._map_staff_schedule(raw.get("staff_schedule", []), engineer_userids)
+        senior_skills = self._map_senior_skills(raw.get("senior_skills", []), active_engineers, inactive_engineers)
+        staff_schedule = self._map_staff_schedule(raw.get("staff_schedule", []), engineer_userids, active_engineers, inactive_engineers)
         for name, skills in derived["senior_skills"].items():
             senior_skills.setdefault(name, skills)
         for name, schedule in derived["staff_schedule"].items():
             staff_schedule.setdefault(name, schedule)
-        available_date = (date.today() + timedelta(days=1)).isoformat()
+        available_date = (beijing_today() + timedelta(days=1)).isoformat()
         for name in sorted(set(mine_engineers.values())):
             if not name:
                 continue
@@ -421,11 +449,16 @@ class JiandaoyunReferenceDataProvider:
             matrix.setdefault(origin, {})[destination] = _float(self._subfield(record, "distance_matrix", "distance"))
         return matrix
 
-    def _map_senior_skills(self, records: list[dict[str, Any]]) -> dict[str, dict[str, bool]]:
+    def _map_senior_skills(
+        self,
+        records: list[dict[str, Any]],
+        active_engineers: set[str] | None,
+        inactive_engineers: set[str],
+    ) -> dict[str, dict[str, bool]]:
         skills: dict[str, dict[str, bool]] = {}
         for record in records:
             name = _text(self._subfield(record, "senior_skills", "engineer_name", "name"))
-            if not name:
+            if not _engineer_allowed(name, active_engineers, inactive_engineers):
                 continue
             explicit = {
                 "机械": self._skill_enabled(self._subfield(record, "senior_skills", "mechanical")),
@@ -441,11 +474,17 @@ class JiandaoyunReferenceDataProvider:
         text = _text(value)
         return bool(text) and text.upper() != "X"
 
-    def _map_staff_schedule(self, records: list[dict[str, Any]], engineer_userids: dict[str, str]) -> dict[str, dict[str, Any]]:
+    def _map_staff_schedule(
+        self,
+        records: list[dict[str, Any]],
+        engineer_userids: dict[str, str],
+        active_engineers: set[str] | None,
+        inactive_engineers: set[str],
+    ) -> dict[str, dict[str, Any]]:
         schedule: dict[str, dict[str, Any]] = {}
         for record in records:
             name = _text(self._subfield(record, "staff_schedule", "engineer_name", "name"))
-            if not name:
+            if not _engineer_allowed(name, active_engineers, inactive_engineers):
                 continue
             schedule[name] = {
                 "available_date": _text(self._subfield(record, "staff_schedule", "available_date")) or None,
@@ -454,17 +493,24 @@ class JiandaoyunReferenceDataProvider:
             }
         return schedule
 
-    def _map_engineer_userids(self, records: list[dict[str, Any]]) -> dict[str, str]:
+    def _map_engineer_directory(self, records: list[dict[str, Any]]) -> tuple[dict[str, str], set[str] | None, set[str]]:
         userids: dict[str, str] = {}
+        active_names: set[str] | None = set() if records else None
+        inactive_names: set[str] = set()
         for record in records:
+            name = _text(self._subfield(record, "engineer_users", "engineer_name", "name"))
+            if not name:
+                continue
             enabled_value = self._subfield(record, "engineer_users", "enabled")
             if _text(enabled_value) and not _bool(enabled_value):
+                inactive_names.add(name)
                 continue
-            name = _text(self._subfield(record, "engineer_users", "engineer_name", "name"))
+            if active_names is not None:
+                active_names.add(name)
             userid = _text(self._subfield(record, "engineer_users", "wecom_userid", "userid"))
             if name and userid:
                 userids[name] = userid
-        return userids
+        return userids, active_names, inactive_names
 
     def _discover_engineer_userids(self, raw: Mapping[str, list[dict[str, Any]]]) -> dict[str, str]:
         userids: dict[str, str] = {}
@@ -482,12 +528,24 @@ class JiandaoyunReferenceDataProvider:
             _append_person(userids, self._field(record, "mine_engineers", "engineer_name", "name"))
         return userids
 
-    def _map_mine_engineers(self, records: list[dict[str, Any]]) -> dict[str, str]:
+    def _discover_inactive_engineers(self, raw: Mapping[str, list[dict[str, Any]]]) -> set[str]:
+        inactive: set[str] = set()
+        for records in raw.values():
+            for record in records:
+                _collect_inactive_user_names(record, inactive)
+        return inactive
+
+    def _map_mine_engineers(
+        self,
+        records: list[dict[str, Any]],
+        active_engineers: set[str] | None,
+        inactive_engineers: set[str],
+    ) -> dict[str, str]:
         mapping: dict[str, str] = {}
         for record in records:
             mine_name = _text(self._subfield(record, "mine_engineers", "mine_name", "customer_name"))
             engineer_name = _text(self._subfield(record, "mine_engineers", "engineer_name", "name"))
-            if mine_name and engineer_name:
+            if mine_name and _engineer_allowed(engineer_name, active_engineers, inactive_engineers):
                 mapping[mine_name] = engineer_name
         return mapping
 
@@ -559,12 +617,12 @@ class JiandaoyunReferenceDataProvider:
                 },
             )
             customers[mine_name]["senior_maintenance"] = engineer_name
+            customers[mine_name]["senior_maintenance_source"] = "mine_engineers"
         for customer_name, payload in customers.items():
-            if payload.get("senior_maintenance"):
-                continue
             engineer_name = self._match_mine_engineer(customer_name, mine_engineers)
             if engineer_name:
                 payload["senior_maintenance"] = engineer_name
+                payload["senior_maintenance_source"] = "mine_engineers"
 
     def _reconcile_vehicle_customers(self, vehicles: dict[str, dict[str, Any]], customers: Mapping[str, dict[str, Any]]) -> None:
         normalized_customers = [
@@ -609,7 +667,13 @@ class JiandaoyunReferenceDataProvider:
             )
         return cases
 
-    def _derive_from_cases(self, cases: list[dict[str, Any]], engineer_userids: dict[str, str]) -> dict[str, Any]:
+    def _derive_from_cases(
+        self,
+        cases: list[dict[str, Any]],
+        engineer_userids: dict[str, str],
+        active_engineers: set[str] | None,
+        inactive_engineers: set[str],
+    ) -> dict[str, Any]:
         vehicles: dict[str, dict[str, Any]] = {}
         customers: dict[str, dict[str, Any]] = {}
         member_counts_by_customer: dict[str, dict[str, int]] = {}
@@ -651,7 +715,7 @@ class JiandaoyunReferenceDataProvider:
                 )
             for member in case.get("maintenance_members") or []:
                 name = _text(member)
-                if not name:
+                if not _engineer_allowed(name, active_engineers, inactive_engineers):
                     continue
                 if customer:
                     member_counts_by_customer.setdefault(customer, {})
@@ -662,8 +726,12 @@ class JiandaoyunReferenceDataProvider:
                 customers[customer]["senior_maintenance"] = max(counts.items(), key=lambda item: item[1])[0]
         people = set(engineer_userids) | set(last_task_by_member)
         for case in cases:
-            people.update(_text(member) for member in (case.get("maintenance_members") or []) if _text(member))
-        available_date = (date.today() + timedelta(days=1)).isoformat()
+            people.update(
+                name
+                for name in (_text(member) for member in (case.get("maintenance_members") or []))
+                if _engineer_allowed(name, active_engineers, inactive_engineers)
+            )
+        available_date = (beijing_today() + timedelta(days=1)).isoformat()
         return {
             "vehicles": vehicles,
             "customers": customers,

@@ -1,0 +1,14 @@
+<view class="container">
+  <view class="card">
+    <view class="section-title">联系客服</view>
+    <view>当前 MVP 还没有接入在线客服，这里提供联系客服时建议带上的信息。</view>
+    <view style="margin-top: 16rpx;">联系客服时，请提供以下内容：</view>
+    <view style="margin-top: 12rpx;">请求编号：{{requestNo || '未获取到'}}</view>
+    <view style="margin-top: 12rpx;">提交手机号：{{phone || '未获取到'}}</view>
+    <view style="margin-top: 12rpx;">当前状态：{{statusText}}</view>
+    <view style="margin-top: 20rpx; color: #64748b;">
+      可将本页截图，或复制请求编号后发给物业前台、服务热线或调度员协助处理。
+    </view>
+    <button class="primary-btn" bindtap="copyRequestNo">复制请求编号</button>
+  </view>
+</view>

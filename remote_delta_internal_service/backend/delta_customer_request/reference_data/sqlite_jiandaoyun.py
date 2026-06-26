@@ -9,7 +9,6 @@ reads the latest successful snapshot.
 from __future__ import annotations
 
 from dataclasses import asdict, replace
-from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sqlite3
@@ -17,6 +16,8 @@ import time
 from typing import Any, Mapping
 
 from jdy_client import JdyClient, JdyCredentials
+
+from app.core.timezone import beijing_now
 
 from .jiandaoyun_loader import JiandaoyunReferenceDataProvider
 from .models import ReferenceDataSnapshot
@@ -26,7 +27,7 @@ SCHEMA_VERSION = "jdy-reference-sqlite.v1"
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    return beijing_now().replace(microsecond=0).isoformat()
 
 
 def _json_dumps(payload: Any) -> str:

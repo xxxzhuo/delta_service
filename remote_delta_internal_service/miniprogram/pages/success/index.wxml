@@ -1,0 +1,10 @@
+<view class="container">
+  <view class="card">
+    <view class="section-title">提交成功</view>
+    <view>请求编号：{{requestNo}}</view>
+    <view style="margin-top: 16rpx;"><text class="status-tag">待处理</text></view>
+    <view style="margin-top: 16rpx; color: #64748b;">请求已提交，调度员审核并派单前，客户侧统一显示为“待处理”。</view>
+    <button class="primary-btn" bindtap="goToMyRequests">查看我的请求</button>
+    <button bindtap="backToSubmit">继续提交</button>
+  </view>
+</view>

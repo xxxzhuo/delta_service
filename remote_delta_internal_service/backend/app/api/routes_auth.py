@@ -9,10 +9,11 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from app.api.deps import get_app_settings, get_current_identity
+from app.api.deps import get_admin_identity, get_app_settings, get_current_identity
 from app.core.config import Settings
 from app.core.security import create_token
-from app.schemas.api import LoginRequest, LoginResponse, SwitchRoleRequest
+from app.schemas.api import LoginRequest, LoginResponse, PublicInternalUser, SwitchRoleRequest
+from app.services.internal_users import find_internal_user, public_internal_user_payload
 
 router = APIRouter(prefix='/auth', tags=['auth'])
 
@@ -45,7 +46,7 @@ def login(payload: LoginRequest, settings: Settings = Depends(get_app_settings))
     and follow up with ``POST /api/auth/switch-role`` after authenticating once.
     """
 
-    person = settings.security.find_person(payload.user_id)
+    person = find_internal_user(settings, payload.user_id)
     if not person or payload.password != person.password:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail='用户 ID 或密码错误')
 
@@ -83,7 +84,17 @@ def switch_role(
     replaces the prior role activation for API authorization purposes.
     """
 
-    person = settings.security.find_person(identity['sub'])
+    person = find_internal_user(settings, identity['sub'])
     if not person or not person.has_role(body.role):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail='当前账号无权切换到该角色')
     return _issue_session(person, body.role, settings)
+
+
+@router.get('/internal-users', response_model=list[PublicInternalUser])
+def list_internal_operator_users(
+    settings: Settings = Depends(get_app_settings),
+    _admin: dict = Depends(get_admin_identity),
+) -> list[PublicInternalUser]:
+    """Return password-free internal users for administrator UI controls."""
+
+    return [PublicInternalUser.model_validate(item) for item in public_internal_user_payload(settings)]

@@ -43,6 +43,19 @@ def get_runtime_config(settings: Settings = Depends(get_app_settings)) -> Runtim
     return RuntimeConfigResponse.model_validate(build_public_runtime_config(settings))
 
 
+@router.get('/public/vehicles/lookup')
+def lookup_vehicle(
+    plate: str = Query(..., min_length=1),
+    settings: Settings = Depends(get_app_settings),
+) -> dict:
+    """Look up vehicle and mine facts by plate/VIN for customer-side autofill."""
+
+    snapshot = RequestService.lookup_vehicle_snapshot(settings, plate)
+    if not snapshot:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail='未找到车辆档案，请核对车牌号')
+    return snapshot
+
+
 @router.post('/mini/requests')
 def create_mini_request(
     payload: RepairRequestCreate,
@@ -62,7 +75,7 @@ def create_mini_request(
         and not payload.vehicle_plate.strip()
     ):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail='Delta 处理模式下必须填写车牌号或车架号')
-    return request_service.create_request(session, payload)
+    return request_service.create_request(session, payload, settings=settings)
 
 
 @router.post('/mini/attachments', response_model=AttachmentUploadResponse)
@@ -111,10 +124,11 @@ def list_mini_requests(
 def get_mini_request_detail(
     request_id: int,
     session: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
 ) -> dict:
     """Return one request detail for mini-program status tracking pages."""
 
-    return request_service.get_request_detail(session, request_id)
+    return request_service.get_request_detail(session, request_id, settings=settings)
 
 
 @router.get('/mini/work-orders')

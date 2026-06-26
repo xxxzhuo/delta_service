@@ -420,12 +420,36 @@ def match_spares(
 
         code = str(selected.get("parts_code") or "").strip()
         code_info = selected.get("_code_info") or material_codes.get(code)
+        if not code:
+            reason = "车型物料表已找到候选物料，但候选物料缺少编码"
+            review_row["status"] = "matched_code_missing"
+            review_row["reason"] = reason
+            review_row["final_status"] = "code_missing"
+            spare_unknow[history_name] = _unknown_payload(history_name=history_name, history_payload=history_payload, selected=selected, reason=reason)
+            review_rows.append(review_row)
+            continue
         if not code_info:
             reason = "车型物料表已找到候选物料，但编码未能在一料多码.xlsx 中匹配新旧编码"
             review_row["status"] = "matched_code_map_missing"
             review_row["reason"] = reason
-            review_row["final_status"] = "code_map_missing"
-            spare_unknow[history_name] = _unknown_payload(history_name=history_name, history_payload=history_payload, selected=selected, reason=reason)
+            review_row["final_status"] = "matched_orderable_code_map_missing"
+            spare_required[code] = {
+                "name": selected.get("parts_name") or history_name,
+                "quantity": max(_history_quantity(history_payload), 1),
+                "new_code": code,
+                "description": selected.get("description"),
+                "code_map_missing": True,
+                "review_required": True,
+                "review_note": "一料多码映射缺失，已按最高相关性候选物料编码使用，需人工复核编码关系。",
+                "match_evidence": {
+                    "history_name": history_name,
+                    "history_code": history_payload.get("code"),
+                    "score": round(float(selected.get("score") or 0.0), 4),
+                    "parts_sheet_code": code,
+                    "match_basis": basis,
+                    "code_map_missing": True,
+                },
+            }
             review_rows.append(review_row)
             continue
         spare_required[code] = {

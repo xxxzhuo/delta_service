@@ -1,0 +1,18 @@
+{
+  "pages": [
+    "pages/submit/index",
+    "pages/success/index",
+    "pages/my-requests/index",
+    "pages/contact/index",
+    "pages/internal-entry/index",
+    "pages/internal-webview/index"
+  ],
+  "window": {
+    "navigationBarTitleText": "维修请求MVP",
+    "navigationBarBackgroundColor": "#ffffff",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#f5f7fb"
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

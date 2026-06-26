@@ -1,0 +1,18 @@
+{
+  "description": "执行 bash deploy/render.sh 后会自动写入真实 AppID",
+  "packOptions": {
+    "ignore": []
+  },
+  "setting": {
+    "urlCheck": false,
+    "es6": true,
+    "enhance": true,
+    "postcss": true,
+    "minified": false
+  },
+  "compileType": "miniprogram",
+  "libVersion": "3.6.1",
+  "appid": "wxe55c7c01ff5dbc43",
+  "projectname": "repair-request-mvp",
+  "condition": {}
+}

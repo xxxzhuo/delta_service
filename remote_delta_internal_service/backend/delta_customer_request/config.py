@@ -41,6 +41,7 @@ class ProposalPolicyConfig:
     """Business constants used for proposal generation and selection."""
 
     travel_cost_per_km: float = 1.5
+    distance_included_km: float = 100.0
     urgent_emergency_threshold: int = 8
     urgent_sum_threshold: int = 15
     default_reorder_days_text: str = "15-45"
@@ -50,16 +51,15 @@ class ProposalPolicyConfig:
 class SemanticConfig:
     """Semantic search provider settings for local-model open-stage modes.
 
-    The default textual provider has no model dependency.  It lets host services
-    exercise the same semantic-kernel-lite pipeline before enabling heavier BGE
-    or SentenceTransformers providers.
+    Production defaults use the local bge-m3 SentenceTransformers model. Tests
+    and lightweight deployments can still override the provider to ``textual``.
     """
 
     enabled: bool = True
-    embedding_provider: str = "textual"
+    embedding_provider: str = "sentence_transformers"
     embedding_model: str = "BAAI/bge-m3"
     reranker_provider: str = "textual"
-    index_backend: str = "memory"
+    index_backend: str = "sklearn"
     cache_dir: str = "/tmp/repair-mvp/semantic-cache"
     top_k_history: int = 10
     top_k_materials: int = 5
@@ -145,6 +145,7 @@ class ServiceConfig:
 
         return WorkflowConfig(
             travel_cost_per_km=self.proposal_policy.travel_cost_per_km,
+            distance_included_km=self.proposal_policy.distance_included_km,
             similarity_threshold=self.matching.history_similarity_threshold,
             similarity_floor=self.matching.history_similarity_floor,
             similarity_step=self.matching.history_similarity_step,

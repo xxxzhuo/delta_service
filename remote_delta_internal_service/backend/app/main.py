@@ -22,13 +22,18 @@ import asyncio
 import contextlib
 import logging
 from pathlib import Path
+import time
+import uuid
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.core.config import get_settings
+from app.core.logging_config import configure_json_logging, request_id_var
+from app.core.metrics import http_metrics
+from app.core.protection import rate_limiter
 from app.api.routes_auth import router as auth_router
 from app.api.routes_engineer import router as engineer_router
 from app.api.routes_ops import router as ops_router
@@ -39,6 +44,8 @@ from worker.runner import run_once as run_worker_once
 
 
 logger = logging.getLogger(__name__)
+
+PROTECTION_EXEMPT_PATHS = {'/health', '/metrics'}
 
 
 def _normalize_mount_path(path: str) -> str:
@@ -112,6 +119,8 @@ def _mount_ops_web_static(app: FastAPI, repo_root: Path, settings) -> None:
         return
 
     styles = ops_web / 'styles.css'
+    admin_styles = ops_web / 'admin' / 'styles.css'
+    engineer_styles = ops_web / 'engineer' / 'styles.css'
     service_root_path = _normalize_service_root_path(settings.server.api_base_path)
     ops_path = _normalize_mount_path(settings.server.ops_base_path)
     admin_path = _normalize_mount_path(settings.server.admin_base_path)
@@ -135,11 +144,11 @@ def _mount_ops_web_static(app: FastAPI, repo_root: Path, settings) -> None:
 
     @app.get(f'{admin_path}/styles.css')
     def admin_shared_styles() -> FileResponse:
-        return FileResponse(styles)
+        return FileResponse(admin_styles)
 
     @app.get(f'{engineer_path}/styles.css')
     def engineer_shared_styles() -> FileResponse:
-        return FileResponse(styles)
+        return FileResponse(engineer_styles)
 
     app.mount(f'{ops_path}/js', StaticFiles(directory=ops_web / 'js'), name='ops-portal-js')
     app.mount(f'{admin_path}/js', StaticFiles(directory=ops_web / 'js'), name='admin-portal-js')
@@ -226,6 +235,70 @@ def create_app() -> FastAPI:
     )
 
     settings = get_settings()
+    configure_json_logging(settings.app.log_level)
+
+    @app.middleware('http')
+    async def observability_middleware(request, call_next):
+        request_id = request.headers.get('x-request-id') or uuid.uuid4().hex
+        token = request_id_var.set(request_id)
+        started = time.perf_counter()
+        status_code = 500
+        response = None
+        try:
+            protection = settings.api_protection
+            if request.url.path not in PROTECTION_EXEMPT_PATHS and protection.enable_rate_limit:
+                forwarded_for = request.headers.get('x-forwarded-for', '')
+                client_host = forwarded_for.split(',')[0].strip() or (request.client.host if request.client else 'unknown')
+                limit_result = rate_limiter.check(
+                    client_host,
+                    limit=protection.rate_limit_per_minute,
+                    window_seconds=60,
+                )
+                if not limit_result.allowed:
+                    response = JSONResponse(
+                        {'detail': '请求过于频繁，请稍后再试'},
+                        status_code=429,
+                        headers={'Retry-After': str(limit_result.retry_after_seconds)},
+                    )
+                else:
+                    response = await asyncio.wait_for(call_next(request), timeout=protection.timeout_seconds)
+            else:
+                response = await asyncio.wait_for(call_next(request), timeout=settings.api_protection.timeout_seconds)
+            status_code = response.status_code
+            response.headers['X-Request-ID'] = request_id
+            return response
+        except TimeoutError:
+            status_code = 504
+            response = JSONResponse({'detail': '请求处理超时，请稍后重试'}, status_code=status_code)
+            response.headers['X-Request-ID'] = request_id
+            return response
+        finally:
+            route = getattr(request.scope.get('route'), 'path', request.url.path)
+            latency_ms = (time.perf_counter() - started) * 1000
+            http_metrics.record(
+                method=request.method,
+                route=str(route),
+                status_code=status_code,
+                latency_ms=latency_ms,
+            )
+            if settings.observability.enable_request_log:
+                path_params = request.path_params if hasattr(request, 'path_params') else {}
+                logger.info(
+                    'http_request',
+                    extra={
+                        'event': 'http_request',
+                        'request_id': request_id,
+                        'method': request.method,
+                        'path': request.url.path,
+                        'route': str(route),
+                        'status_code': status_code,
+                        'latency_ms': round(latency_ms, 3),
+                        'request_path_params': dict(path_params),
+                        'request_id_param': path_params.get('request_id'),
+                        'work_order_id': path_params.get('work_order_id'),
+                    },
+                )
+            request_id_var.reset(token)
 
     @app.on_event('startup')
     async def on_startup() -> None:

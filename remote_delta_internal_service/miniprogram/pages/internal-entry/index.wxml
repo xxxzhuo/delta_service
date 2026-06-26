@@ -1,0 +1,23 @@
+<view class="container">
+  <view class="card">
+    <view class="section-title">内部人员入口</view>
+    <view style="color: #64748b; line-height: 1.7;">
+      调度员、管理员与工程师使用不同网页门户，小程序通过 <web-view /> 打开对应 HTTPS 入口；微信公众平台需将同域名加入业务域名。
+    </view>
+    <view class="card" style="margin-top: 20rpx; background: #f8fbff;">
+      <view style="font-weight: 600;">调度工作台</view>
+      <view style="word-break: break-all; color: #475569;">{{opsBaseUrl}}</view>
+    </view>
+    <view class="card" style="margin-top: 12rpx; background: #f8fbff;">
+      <view style="font-weight: 600;">管理后台</view>
+      <view style="word-break: break-all; color: #475569;">{{adminBaseUrl}}</view>
+    </view>
+    <view class="card" style="margin-top: 12rpx; background: #f8fbff;">
+      <view style="font-weight: 600;">工程师工单台</view>
+      <view style="word-break: break-all; color: #475569;">{{engineerBaseUrl}}</view>
+    </view>
+    <button class="primary-btn" bindtap="openDispatcher">进入调度台</button>
+    <button bindtap="openAdmin">进入管理台</button>
+    <button bindtap="openEngineer">进入工程师端</button>
+  </view>
+</view>

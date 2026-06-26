@@ -1,0 +1,57 @@
+<view class="container">
+  <view class="card">
+    <view class="section-title">提交维修请求</view>
+    <view class="form-item">
+      <text>客户姓名</text>
+      <input class="input" placeholder="请输入姓名" value="{{form.customer_name}}" data-field="customer_name" bindinput="onInput" />
+    </view>
+    <view class="form-item">
+      <text>联系电话</text>
+      <input class="input" placeholder="请输入手机号" value="{{form.customer_phone}}" data-field="customer_phone" bindinput="onInput" />
+    </view>
+    <view class="form-item">
+      <text>车牌号{{vehiclePlateRequired ? '（必填）' : ''}}</text>
+      <input class="input {{fieldErrors.vehicle_plate ? 'input-error' : ''}}" placeholder="{{vehiclePlateRequired ? '请输入车牌号' : '如无车辆可不填'}}" value="{{form.vehicle_plate}}" data-field="vehicle_plate" bindinput="onInput" />
+      <view wx:if="{{fieldErrors.vehicle_plate}}" class="field-error">{{fieldErrors.vehicle_plate}}</view>
+    </view>
+    <view class="form-item">
+      <text>车辆是否停运</text>
+      <switch checked="{{form.service_suspension}}" bindchange="onServiceSuspensionChange" />
+    </view>
+    <view class="form-item">
+      <text>报修地点</text>
+      <input class="input" placeholder="例如 A栋302" value="{{form.location}}" data-field="location" bindinput="onInput" />
+    </view>
+    <view class="form-item">
+      <view class="field-header">
+        <text>问题类型</text>
+        <text class="field-hint">{{form.problem_type.length}} / 128</text>
+      </view>
+      <input class="input {{fieldErrors.problem_type ? 'input-error' : ''}}" placeholder="例如 空调故障（最多 128 字）" value="{{form.problem_type}}" data-field="problem_type" bindinput="onInput" maxlength="200" />
+      <view class="field-help">{{fieldHints.problem_type}}</view>
+      <view wx:if="{{fieldErrors.problem_type}}" class="field-error">{{fieldErrors.problem_type}}</view>
+    </view>
+    <view class="form-item">
+      <view class="field-header">
+        <text>问题描述</text>
+        <text class="field-hint">{{form.problem_desc.length}} 字</text>
+      </view>
+      <textarea class="textarea {{fieldErrors.problem_desc ? 'input-error' : ''}}" placeholder="请简要描述问题（当前暂不限制字数）" value="{{form.problem_desc}}" data-field="problem_desc" bindinput="onInput"></textarea>
+      <view class="field-help">{{fieldHints.problem_desc}}</view>
+      <view wx:if="{{fieldErrors.problem_desc}}" class="field-error">{{fieldErrors.problem_desc}}</view>
+    </view>
+    <view class="form-item">
+      <text>问题附件</text>
+      <button bindtap="chooseAttachment" loading="{{uploading}}">上传附件</button>
+      <view wx:if="{{form.attachments.length === 0}}" style="color: #64748b;">当前未上传附件</view>
+      <view wx:for="{{form.attachments}}" wx:key="*this" class="card" style="margin-top: 12rpx; background: #f8fbff;">
+        <view style="word-break: break-all;">{{item}}</view>
+        <button size="mini" type="warn" data-index="{{index}}" bindtap="removeAttachment">移除</button>
+      </view>
+    </view>
+    <button class="primary-btn" loading="{{submitting}}" bindtap="submitForm">提交请求</button>
+    <button bindtap="goToMyRequests">查看我的请求</button>
+    <button bindtap="goToCustomerWeb" wx:if="{{customerWebUrl}}">浏览器客户入口</button>
+    <button bindtap="goToInternalEntry">内部人员入口</button>
+  </view>
+</view>

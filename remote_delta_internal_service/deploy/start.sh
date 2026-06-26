@@ -1,6 +1,19 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+if [[ "${REPAIR_DEPLOY_MODE:-systemd}" != "docker" ]]; then
+  cat >&2 <<'EOF'
+Production deployment is systemd-first.
+
+Use:
+  bash deploy/start-systemd.sh
+
+The legacy Docker path is still available only when explicitly requested:
+  REPAIR_DEPLOY_MODE=docker bash deploy/start.sh
+EOF
+  exit 2
+fi
+
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 DEPLOY_DIR="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=source-env.sh
@@ -35,6 +48,24 @@ bash "$ROOT_DIR/deploy/render.sh"
 # labels. The legacy Caddy proxy is kept behind the `standalone-proxy` profile
 # for isolated Delta-only deployments and should not seize 80/443 by default.
 docker compose -f "$ROOT_DIR/deploy/docker-compose.yml" up --build -d api worker
+
+echo "检查语义模型 provider..."
+docker compose -f "$ROOT_DIR/deploy/docker-compose.yml" exec -T api python - <<'PY'
+from app.core.config_loader import load_settings
+from semantic_kernel_lite.config import EmbeddingSettings, create_embedding_provider
+
+settings = load_settings()
+semantic = settings.delta_processor.semantic
+provider = create_embedding_provider(
+    EmbeddingSettings(
+        provider=semantic.embedding_provider,
+        model=semantic.embedding_model,
+    )
+)
+print(f"semantic.embedding_provider={semantic.embedding_provider}")
+print(f"semantic.embedding_model={semantic.embedding_model}")
+print(f"semantic.provider_class={provider.__class__.__name__}")
+PY
 
 ENTRY_LINES="$(PYTHONPATH="$ROOT_DIR/backend" "$PYTHON_BIN" - <<'PY' "$CONFIG_PATH"
 from pathlib import Path

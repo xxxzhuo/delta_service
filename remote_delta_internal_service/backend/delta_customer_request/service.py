@@ -10,6 +10,8 @@ frontend without reading or writing local request/order files.
 from __future__ import annotations
 
 from copy import deepcopy
+import logging
+from time import perf_counter
 from typing import Any
 
 from delta_customer_request.core.errors import DeltaV2Error
@@ -24,7 +26,7 @@ from delta_customer_request.core.open_stages import (
     run_material_relevance_stage,
     run_material_stage,
 )
-from delta_customer_request.core.proposals.builder import FASTEST_PROPOSAL_KEY, build_proposals
+from delta_customer_request.core.proposals.builder import FASTEST_PROPOSAL_KEY, VALUE_PROPOSAL_KEY, build_proposals
 from delta_customer_request.core.schemas import request_to_dict
 from delta_customer_request.core.staffing.senior_candidates import build_senior_candidates
 
@@ -37,6 +39,7 @@ from .reference_data.provider import ReferenceDataProvider
 
 
 CANONICAL_FASTEST_RESPONSE_KEY = "fastest_response"
+logger = logging.getLogger(__name__)
 
 
 def _record_artifact(
@@ -51,6 +54,23 @@ def _record_artifact(
     artifact_ref = sink.record(name, payload)
     if artifact_ref:
         trace.artifacts[name] = artifact_ref
+
+
+def _record_stage_timing(
+    *,
+    timings: dict[str, float],
+    trace_id: str | None,
+    stage: str,
+    started_at: float,
+) -> None:
+    """Record and log one processing-stage duration."""
+
+    elapsed_ms = round((perf_counter() - started_at) * 1000, 2)
+    timings[stage] = elapsed_ms
+    logger.info(
+        "delta_customer_request stage completed",
+        extra={"trace_id": trace_id or "", "stage": stage, "elapsed_ms": elapsed_ms},
+    )
 
 
 def _similar_case_summary(ranked_cases: list[dict[str, Any]], *, limit: int = 3) -> list[dict[str, Any]]:
@@ -147,8 +167,25 @@ def _select_proposal_name(analysis: dict[str, Any], config: ServiceConfig) -> st
     emergency = int(analysis.get("emregency_grade") or analysis.get("emergency_grade") or 0)
     importance = int(analysis.get("importance_grade") or 0)
     policy = config.proposal_policy
-    if emergency > policy.urgent_emergency_threshold or emergency + importance > policy.urgent_sum_threshold:
+    request_info = analysis.get("request_info") if isinstance(analysis.get("request_info"), dict) else {}
+    service_suspension = bool(request_info.get("service_suspension") or analysis.get("service_suspension"))
+    safety_issue = bool(analysis.get("safety_issue"))
+    if not safety_issue:
+        safety_text = " ".join(
+            str(analysis.get(key) or "")
+            for key in ("risk_summary", "confirmed_issue", "repair_plan")
+        )
+        safety_issue = any(term in safety_text for term in ("安全", "高压", "制动", "转向", "电池", "停运"))
+    if service_suspension or safety_issue or emergency >= policy.urgent_emergency_threshold or emergency + importance > policy.urgent_sum_threshold:
         return FASTEST_PROPOSAL_KEY
+    proposals = analysis.get("proposals") if isinstance(analysis.get("proposals"), dict) else {}
+    mine_owner = proposals.get(VALUE_PROPOSAL_KEY) if isinstance(proposals.get(VALUE_PROPOSAL_KEY), dict) else {}
+    relationship_flags = any(
+        bool(analysis.get(key))
+        for key in ("repeated_issue", "key_customer", "customer_sensitive")
+    )
+    if relationship_flags and mine_owner and mine_owner.get("dispatch_status") != "needs_review":
+        return VALUE_PROPOSAL_KEY
     return "cost_optimized"
 
 
@@ -385,6 +422,7 @@ def process_customer_request(
     trace = WorkflowTrace(trace_id=trace_id)
     parsed_request: CustomerRequest | None = None
     manifest: ArtifactManifest | None = None
+    stage_timings_ms: dict[str, float] = {}
     try:
         parsed_request = parse_customer_request(request)
         snapshot = _snapshot_from(reference_data)
@@ -436,12 +474,19 @@ def process_customer_request(
         _record_artifact(sink=sink, trace=trace, name="car_specific_spares", payload=parts_rows)
         outbound_parts_rows = _all_parts_catalog_rows(sources["parts_catalog"], parts_rows)
 
+        stage_started_at = perf_counter()
         history_result = run_history_stage(
             request=request_payload,
             car_info=car_info,
             history_cases=sources["history_cases"],
             config=config,
             manifest=manifest,
+        )
+        _record_stage_timing(
+            timings=stage_timings_ms,
+            trace_id=trace.trace_id,
+            stage="run_history_stage",
+            started_at=stage_started_at,
         )
         similar_cases = history_result.similar_cases
         _record_artifact(sink=sink, trace=trace, name="similar_records", payload=similar_cases)
@@ -456,7 +501,14 @@ def process_customer_request(
 
         if agent is not None:
             issue_agent = _resolve_agent(config, agent)
+            stage_started_at = perf_counter()
             analysis = issue_agent.analyze(request=request_payload, car_info=car_info, similar_cases=history_result.evidence.supporting_cases)
+            _record_stage_timing(
+                timings=stage_timings_ms,
+                trace_id=trace.trace_id,
+                stage="run_issue_stage",
+                started_at=stage_started_at,
+            )
             open_stage_trace = {
                 **history_result.trace,
                 "issue_analysis_mode": "injected_agent",
@@ -465,12 +517,19 @@ def process_customer_request(
                 "material_matching_mode": config.open_analysis.material_matching.mode,
             }
         else:
+            stage_started_at = perf_counter()
             issue_result = run_issue_stage(
                 request=request_payload,
                 car_info=car_info,
                 evidence=history_result.evidence,
                 config=config,
                 manifest=manifest,
+            )
+            _record_stage_timing(
+                timings=stage_timings_ms,
+                trace_id=trace.trace_id,
+                stage="run_issue_stage",
+                started_at=stage_started_at,
             )
             analysis = issue_result.analysis
             open_stage_trace = {**history_result.trace, **issue_result.trace}
@@ -481,18 +540,24 @@ def process_customer_request(
         analysis["history_case_portfolio"] = history_result.evidence.case_portfolio
         analysis["senior_required"] = True
         analysis["senior_required_policy"] = "forced_all_requests_pending_rule_update"
-        analysis["dispatch_status"] = "ready_to_dispatch"
         analysis["parts_sheet_name"] = sheet_name
         analysis["request_info"] = request_to_dict(request_payload)
         analysis["similar_cases"] = _similar_case_summary(history_result.evidence.supporting_cases or similar_cases)
         analysis["history_evidence_summary"] = _history_evidence_summary(history_result.evidence)
 
+        stage_started_at = perf_counter()
         material_relevance_result = run_material_relevance_stage(
             request=request_payload,
             analysis=analysis,
             evidence=history_result.evidence,
             config=config,
             manifest=manifest,
+        )
+        _record_stage_timing(
+            timings=stage_timings_ms,
+            trace_id=trace.trace_id,
+            stage="run_material_relevance_stage",
+            started_at=stage_started_at,
         )
         for name, payload in material_relevance_result.artifacts.items():
             _record_artifact(sink=sink, trace=trace, name=name, payload=payload)
@@ -501,6 +566,7 @@ def process_customer_request(
         analysis["material_relevance_rows"] = material_relevance_result.relevance_rows
         open_stage_trace = {**open_stage_trace, **material_relevance_result.trace}
 
+        stage_started_at = perf_counter()
         material_result = run_material_stage(
             spare_in_history=analysis.get("spare_in_history", {}),
             parts_rows=outbound_parts_rows,
@@ -511,9 +577,16 @@ def process_customer_request(
             similar_cases=history_result.evidence.supporting_cases,
             request_description=request_payload.description,
         )
+        _record_stage_timing(
+            timings=stage_timings_ms,
+            trace_id=trace.trace_id,
+            stage="run_material_stage",
+            started_at=stage_started_at,
+        )
         for name, payload in material_result.artifacts.items():
             _record_artifact(sink=sink, trace=trace, name=name, payload=payload)
         open_stage_trace = {**open_stage_trace, **material_result.trace}
+        open_stage_trace["stage_timings_ms"] = dict(stage_timings_ms)
         analysis["open_stage_trace"] = open_stage_trace
         for decision in _open_stage_trace_summary(open_stage_trace):
             manifest.decide(decision)
